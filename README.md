@@ -52,8 +52,12 @@ CLI helpers: `npx tsx apps/worker/src/cli.ts add <job-url>` · `... watch greenh
 Everything (database, web app, worker, browser) runs on one free VM with `docker compose`:
 
 1. Create an [Oracle Cloud Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/resourceref.htm) **Ampere A1** instance (Arm, up to 2 OCPUs / 12 GB free; Ubuntu). Oracle can reclaim Always Free instances that sit nearly idle for 7 days; upgrading the account to Pay As You Go (you're still only billed above the free limits) avoids that.
-2. Install Docker, clone this repo, write `.env` from `.env.example` (set `POSTGRES_PASSWORD`, `APP_PASSWORD`, `SESSION_SECRET`, `APP_DOMAIN`). Point a free subdomain (e.g. DuckDNS) at the VM and open ports 80/443.
-3. `docker compose up -d`. Caddy gets an HTTPS certificate automatically.
+2. In the Oracle console, open your VCN's default security list and add ingress rules for TCP **80** and **443** from `0.0.0.0/0`.
+3. SSH in and run:
+   ```bash
+   git clone https://github.com/aryan47230/internship-autopilot && bash internship-autopilot/scripts/vm-setup.sh
+   ```
+   It installs Docker, opens the VM firewall, generates secrets and an app password, and starts everything. Your app is at `https://<your-ip-with-dashes>.sslip.io` with a real HTTPS certificate (no domain needed).
 
 **AI cost:** leave `ANTHROPIC_API_KEY` empty for **$0 mode**: forms still fill from your Profile and saved answers, and custom questions come to you on the review screen ("Remember this answer" means you only type each one once). With a key, `claude-haiku-5-5` (the default) costs a fraction of a cent per packet; set `PACKET_MODEL=claude-sonnet-5-5` for better writing at about 3¢ each.
 
