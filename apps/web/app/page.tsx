@@ -16,8 +16,8 @@ export default async function Dashboard() {
            count(*) filter (where status in ('shortlisted','packet_drafted'))::int as preparing,
            count(*) filter (where status = 'approved')::int as queued
       from applications`);
-  const { rows: [j] } = await db().query(`select count(*) filter (where not is_closed and source_tier < 4)::int as open,
-      count(*) filter (where not is_closed and source_tier < 4 and first_seen_anywhere > now() - interval '24 hours')::int as new24
+  const { rows: [j] } = await db().query(`select count(*) filter (where not is_closed and source_tier < 4 and hidden_reason is null)::int as open,
+      count(*) filter (where not is_closed and source_tier < 4 and hidden_reason is null and first_seen_anywhere > now() - interval '24 hours')::int as new24
       from jobs`);
   const { rows: waiting } = await db().query(`
     select a.id, a.status, a.updated_at, j.company, j.role, j.fit_score from applications a join jobs j on j.id = a.job_id

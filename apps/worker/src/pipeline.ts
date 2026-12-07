@@ -7,6 +7,7 @@ import type { Browser } from 'playwright';
 import { db, tx, type Profile } from '@autopilot/core';
 import { dryRun, type EngineDeps } from './apply/engine.ts';
 import { generatePacket, type PacketModel } from './packet/generate.ts';
+import { buildLatexResume, loadCompiler } from './packet/latex-resume.ts';
 import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
 import { putFile } from './storage.ts';
 
@@ -28,8 +29,19 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   }, deps.model);
 
   const { rows: [{ v }] } = await db().query(`select coalesce(max(version),0)+1 as v from packets where application_id=$1`, [appId]);
-  const pdf = await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets));
-  const resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, pdf);
+  // Your portfolio's LaTeX resume compiler if it has one, else the plain HTML resume.
+  let resumePath: string;
+  let resumeNote: string | null = null;
+  const compiler = await loadCompiler(profile.links?.portfolio);
+  if (compiler) {
+    const r = await buildLatexResume(compiler, a);
+    await putFile(`resumes/${appId}/v${v}.tex`, r.tex);
+    resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, r.pdf);
+    resumeNote = `LaTeX resume (${r.role} base, ${r.units} sections/lines) matched: ${r.matched.slice(0, 12).join(', ') || 'no keywords'}`;
+    p.tailored_bullets = []; // the compiler only uses lines you wrote; no AI rewrites
+  } else {
+    resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets)));
+  }
   let coverPath: string | null = null;
   if (p.cover_letter) {
     const html = `<!doctype html><html><body style="font:11pt/1.45 Helvetica,Arial,sans-serif;margin:0.8in;white-space:pre-wrap">${p.cover_letter.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</body></html>`;
@@ -42,7 +54,7 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
          needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [appId, v, p.fit_summary.join('\n'), JSON.stringify(p.tailored_bullets), p.cover_letter, p.answers, p.field_values,
-       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, p.contacts, p.resume_choice]);
+       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, p.contacts, resumeNote ?? p.resume_choice]);
     await c.query(`update jobs set fit_score=$2 where id=$1`, [a.job_id, p.fit_score]);
     await c.query(`update applications set status='packet_drafted', packet_edited_at=now() where id=$1`, [appId]);
   });

@@ -237,3 +237,5 @@ create table manual_queue (url text primary key, added_at timestamptz default no
 
 -- "Scan now" button: the web app sets this, the worker's sweep picks it up.
 alter table settings add column scan_requested_at timestamptz;
+
+alter table jobs add column profile_fit int;

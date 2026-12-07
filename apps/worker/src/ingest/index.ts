@@ -82,7 +82,9 @@ export async function ingestBoards(opts: { fetchImpl?: typeof fetch; titleRegex?
       t.rows_seen += rows.length; t.jobs_new += s.jobs_new; t.jobs_closed += s.jobs_closed + closed;
       await db().query(`update watch_boards set last_polled=now(), last_error=null where ats=$1 and board=$2`, [b.ats, b.board]);
     } catch (e: any) {
-      await db().query(`update watch_boards set last_polled=now(), last_error=$3 where ats=$1 and board=$2`, [b.ats, b.board, String(e?.message ?? e)]);
+      const msg = String(e?.message ?? e);
+      await db().query(`update watch_boards set last_polled=now(), last_error=$3, enabled = enabled and not $4 where ats=$1 and board=$2`,
+        [b.ats, b.board, msg, msg.startsWith('Board not found')]);
     }
     await new Promise((r) => setTimeout(r, 300)); // be polite to public APIs
   }

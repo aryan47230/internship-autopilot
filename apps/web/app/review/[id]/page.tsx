@@ -66,6 +66,7 @@ export default async function Review({ params }: { params: Promise<{ id: string 
         <section className="card space-y-2">
           <h2 className="font-semibold">Resume that will be uploaded</h2>
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
+          {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice} · <a className="underline" href={fileUrl(p.resume_pdf_path.replace(/\.pdf$/, '.tex'))} download>Download .tex</a></p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>
             <ul className="mt-2 space-y-2">{p.tailored_bullets.map((b: any, i: number) => (<li key={i}><div className="text-red-700 line-through">{b.original}</div><div className="text-emerald-700">{b.tailored}</div></li>))}</ul></details>)}
         </section>

@@ -14,6 +14,7 @@ import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { onShortlisted } from './pipeline.ts';
+import { rescoreJobs } from './rank.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -26,10 +27,24 @@ async function getBrowser() {
 let nextSubmitAt = 0;
 let lastSweepAt = Date.now();
 
-export async function runIngest() {
+let ingesting = false;
+/** Scan all sources. Unforced runs skip if a scan finished in the last 10 minutes
+ *  (e.g. leftover queued jobs from an earlier worker start). */
+export async function runIngest(force = false) {
+  if (ingesting) return;
+  if (!force) {
+    const { rows: [r] } = await db().query(`select max(finished_at) > now() - interval '10 minutes' as recent from ingest_runs where error is null`);
+    if (r?.recent) { log('ingest skipped (ran <10 min ago)'); return; }
+  }
+  ingesting = true;
+  try { await ingestAll(); } finally { ingesting = false; }
+}
+
+async function ingestAll() {
   log('ingest start');
   log('github', JSON.stringify(await ingestGithub()));
   log('boards', JSON.stringify(await ingestBoards()));
+  log('rank', JSON.stringify(await rescoreJobs()));
 }
 
 export async function sweep() {
@@ -39,7 +54,7 @@ export async function sweep() {
   const { rowCount: scan } = await db().query(`update settings set scan_requested_at = null where scan_requested_at is not null`);
   const woke = Date.now() - lastSweepAt > 10 * 60_000;
   lastSweepAt = Date.now();
-  if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(); }
+  if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(!!scan); }
   // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
   const { rows: todo } = await db().query(`select id from applications where status = 'shortlisted' order by updated_at limit 3`);
   for (const r of todo) {
@@ -87,7 +102,7 @@ async function main() {
   await boss.schedule('ingest', '7 */2 * * *');
   await boss.schedule('sweep', '* * * * *');
   await boss.schedule('ghosting', '15 9 * * *');
-  await boss.work('ingest', runIngest);
+  await boss.work('ingest', () => runIngest());
   await boss.work('sweep', async () => { await sweep(); });
   await boss.work('ghosting', async () => { await ghosting(); });
   await boss.send('ingest', {}); // run once at boot

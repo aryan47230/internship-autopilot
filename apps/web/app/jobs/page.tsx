@@ -9,12 +9,12 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const many = (v: string | string[] | undefined) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 
 const SORTS: Record<string, string> = {
-  best: `(w.fit * coalesce(j.fit_score, 50) + w.quality * j.quality_score
+  best: `(w.fit * coalesce(j.fit_score, j.profile_fit, 50) + w.quality * j.quality_score
           + w.freshness * greatest(0, 100 - extract(epoch from now() - j.first_seen_anywhere) / 86400 * 100 / 30)
           + w.competition * (100 - coalesce(j.competition_score, 50))) desc`,
   recent: 'j.first_seen_anywhere desc',
   source: 'j.source_tier asc, j.quality_score desc',
-  fit: 'j.fit_score desc nulls last',
+  fit: 'coalesce(j.fit_score, j.profile_fit) desc nulls last',
   competition: 'coalesce(j.applicant_count, j.competition_score) asc nulls last',
   deadline: 'j.deadline asc nulls last',
 };
@@ -36,6 +36,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
   const params: unknown[] = [tiers];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
   if (one(sp.closed) !== '1') where.push('not j.is_closed');
+  if (one(sp.hidden) !== '1') where.push('j.hidden_reason is null');
   if (one(sp.direct) === '1') where.push('j.is_direct_link');
   if (posted !== 'any') where.push(`j.first_seen_anywhere > now() - (${p(Number(posted))} || ' days')::interval`);
   if (q) where.push(`(j.company ilike ${p(`%${q}%`)} or j.role ilike $${params.length} or j.location ilike $${params.length})`);
@@ -75,6 +76,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
           {[1, 2, 3, 4].map((t) => (<label key={t} className="flex items-center gap-1"><input type="checkbox" name="tier" value={t} defaultChecked={tiers.includes(t)} />{TIER_BADGE[t].label}</label>))}</fieldset>
         <label className="flex items-center gap-1"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct link only</label>
         <label className="flex items-center gap-1"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Show closed</label>
+        <label className="flex items-center gap-1" title="Roles outside ECE/CS (marketing, HR, business development, ...)"><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Show non-ECE/CS</label>
         <input type="hidden" name="view" value={view} />
         <button className="btn">Apply filters</button>
       </form>
@@ -93,7 +95,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
                 <span className="font-semibold">{j.company}</span>
                 <span className={`badge ${TIER_BADGE[j.source_tier].cls}`}>{TIER_BADGE[j.source_tier].label}</span>
                 <span className="text-xs">{compDot(j.competition_score)}</span>
-                {j.fit_score != null && <span className="badge bg-zinc-100 dark:bg-zinc-800">fit {j.fit_score}</span>}
+                {(j.fit_score ?? j.profile_fit) != null && <span className="badge bg-zinc-100 dark:bg-zinc-800" title={j.fit_score != null ? 'AI fit score' : 'Match with your portfolio and resume'}>fit {j.fit_score ?? j.profile_fit}</span>}
                 {j.priority === 'high' && <span className="badge bg-rose-100 text-rose-800">★ priority</span>}
                 {j.is_closed && <span className="badge bg-zinc-200 text-zinc-600">🔒 closed</span>}
                 {j.no_sponsorship && <span title="No sponsorship">🛂</span>}{j.citizenship_required && <span title="US citizenship required">🇺🇸</span>}
