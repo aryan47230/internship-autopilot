@@ -1,0 +1,229 @@
+-- Your profile: single source of truth for all generated content
+create extension if not exists pgcrypto;
+
+create table profile (
+  id uuid primary key default gen_random_uuid(),
+  data jsonb not null,            -- name, email, phone, school, grad date, GPA, work auth,
+                                  -- sponsorship, links, skills, projects, talking points
+  updated_at timestamptz default now()
+);
+
+create table resumes (
+  id uuid primary key default gen_random_uuid(),
+  label text,                     -- 'SWE', 'ML', 'Quant', 'Tailored: Stripe SWE'
+  file_path text,                 -- storage path to PDF
+  plain_text text,
+  parent_id uuid references resumes(id),
+  created_at timestamptz default now()
+);
+
+create table jobs (
+  id uuid primary key default gen_random_uuid(),
+  company text, role text, location text, season text,
+  apply_url text, ats text,       -- greenhouse | lever | ashby | workday | smartrecruiters | linkedin | other
+  jd_text text, pay text,
+  source text,                    -- best source: github-vanshb03 | greenhouse-api | handshake | linkedin | indeed ...
+  all_sources text[],             -- every place this role was seen
+  source_tier smallint,           -- 1 direct/curated · 2 trusted · 3 aggregator · 4 low quality
+  quality_score smallint,         -- 0-100, see 3.1a
+  is_direct_link boolean,         -- apply_url is the employer's own site / ATS
+  date_posted date, date_found timestamptz default now(),
+  first_seen_anywhere timestamptz,-- earliest sighting across all sources (true "freshness")
+  applicant_count int,            -- when a source shows it (e.g. LinkedIn alert email); else null
+  applicant_count_label text,     -- raw text, e.g. "Be an early applicant", "Over 100 applicants"
+  competition_score smallint,     -- 0-100 estimate, lower = less competition (see 5.4)
+  deadline date,
+  is_closed boolean default false,
+  dedupe_key text unique,
+  fit_score int,                  -- 0-100 from packet gen
+  -- additions (Phase 1 implementation)
+  board_ref text,                 -- e.g. 'greenhouse:stripe' for auto-discovery
+  no_sponsorship boolean default false,   -- 🛂 on curated lists / JD text
+  citizenship_required boolean default false, -- 🇺🇸
+  last_seen timestamptz default now(),
+  hidden_reason text              -- why it is Tier 4 / flagged
+);
+create index jobs_tier_idx on jobs (source_tier, quality_score desc);
+create index jobs_seen_idx on jobs (first_seen_anywhere desc);
+
+create table sources (
+  id text primary key,            -- 'github-vanshb03', 'indeed', ...
+  label text, default_tier smallint, user_tier smallint,   -- user override wins
+  enabled boolean default true, last_ingested timestamptz, jobs_found int,
+  interview_rate real              -- learned from your own outcomes
+);
+
+create type app_status as enum (
+  'new','shortlisted','skipped','packet_drafted','ready_for_review',
+  'dry_run_ok','needs_input','approved','submitting','submitted','submit_failed',
+  'heard_back','oa','interviewing','offer','rejected','ghosted','withdrawn'
+);
+
+create table applications (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid references jobs(id) unique,
+  status app_status default 'new',
+  priority text,
+  resume_id uuid references resumes(id),
+  approved_at timestamptz,
+  submitted_at timestamptz,
+  first_response_at timestamptz,
+  follow_up_at timestamptz,
+  confirmation_proof text,        -- screenshot path / confirmation email id
+  notes text,
+  updated_at timestamptz default now()
+);
+
+create table packets (
+  id uuid primary key default gen_random_uuid(),
+  application_id uuid references applications(id),
+  version int,
+  fit_summary text,
+  tailored_bullets jsonb,
+  cover_letter text,
+  answers jsonb,                  -- { "question text": "answer" }
+  field_values jsonb,             -- { "First Name": "...", "LinkedIn": "..." }
+  needs_input jsonb,              -- [ "Expected graduation month?" ]
+  created_at timestamptz default now()
+);
+
+create table fill_runs (
+  id uuid primary key default gen_random_uuid(),
+  application_id uuid references applications(id),
+  mode text,                      -- 'dry_run' | 'submit'
+  packet_version int,
+  form_fingerprint text,          -- hash of form fields/questions found
+  fields jsonb,                   -- [{label, type, required, value_filled, source}]
+  unfilled_required jsonb,
+  screenshots text[],             -- storage paths, one per page
+  result text,                    -- ok | needs_input | captcha | login_required | changed | error | submitted
+  error text,
+  started_at timestamptz default now(), finished_at timestamptz
+);
+
+-- Every status change: this is what powers the Sankey + timelines
+create table status_events (
+  id bigserial primary key,
+  application_id uuid references applications(id),
+  from_status app_status, to_status app_status,
+  source text,                    -- user | apply_engine | inbox | system
+  evidence text,                  -- email id, screenshot, note
+  at timestamptz default now()
+);
+
+create table interviews (
+  id uuid primary key default gen_random_uuid(),
+  application_id uuid references applications(id),
+  kind text,                      -- OA | recruiter screen | technical | behavioral | superday | final
+  scheduled_at timestamptz, deadline_at timestamptz,
+  link text, notes text, outcome text
+);
+
+create table contacts (
+  id uuid primary key default gen_random_uuid(),
+  application_id uuid references applications(id),
+  name text, title text, type text,   -- recruiter | alumni | engineer | hiring_manager
+  linkedin_url text,
+  connection_note text,               -- ≤ 200 chars
+  followup_message text,
+  status text default 'drafted',      -- drafted | connection_sent | accepted | messaged | replied | no_reply
+  sent_at timestamptz, follow_up_at timestamptz
+);
+
+create table emails (
+  id text primary key,                -- Gmail message id
+  application_id uuid references applications(id),
+  from_addr text, subject text, received_at timestamptz,
+  classification text,                -- confirmation | rejection | oa_invite | interview_invite | offer | recruiter_outreach | other
+  confidence real, extracted jsonb    -- dates, links, deadlines
+);
+
+
+-- ===== additions (Phase 1 implementation) =====
+
+-- Status trigger: every change to applications.status is logged
+create or replace function log_status_change() returns trigger as $$
+declare actor text := coalesce(nullif(current_setting('autopilot.actor', true), ''), 'system');
+begin
+  if (tg_op = 'INSERT') then
+    insert into status_events(application_id, from_status, to_status, source)
+    values (new.id, null, new.status, actor);
+  elsif (new.status is distinct from old.status) then
+    insert into status_events(application_id, from_status, to_status, source)
+    values (new.id, old.status, new.status, actor);
+  end if;
+  return null;
+end $$ language plpgsql;
+
+create trigger applications_status_log
+  after insert or update of status on applications
+  for each row execute function log_status_change();
+
+create or replace function touch_updated_at() returns trigger as $$
+begin new.updated_at := now(); return new; end $$ language plpgsql;
+
+create trigger applications_touch
+  before update on applications
+  for each row execute function touch_updated_at();
+
+-- When the packet was last edited (safety rule 4.3.1 compares approved_at to this)
+alter table applications add column packet_edited_at timestamptz;
+alter table packets add column resume_pdf_path text;
+alter table packets add column contacts jsonb;
+alter table packets add column resume_choice text;
+
+-- Singleton settings row: kill switch + rate limits
+create table settings (
+  id boolean primary key default true check (id),
+  submissions_paused boolean not null default true,  -- starts PAUSED until you turn it on
+  max_per_day int not null default 25,
+  max_per_hour_per_domain int not null default 3,
+  min_gap_seconds int not null default 30,
+  max_gap_seconds int not null default 120,
+  target_title_regex text not null default '(intern|co-?op)',
+  target_season text not null default '2027',
+  sort_weights jsonb not null default '{"fit":0.35,"quality":0.25,"freshness":0.20,"competition":0.20}'
+);
+insert into settings default values;
+
+-- ATS boards to poll directly (Greenhouse / Lever / Ashby). Auto-discovered + manual.
+create table watch_boards (
+  ats text not null,               -- greenhouse | lever | ashby
+  board text not null,             -- board token / company slug / org
+  company text,
+  added_by text default 'manual',  -- manual | auto-discovery
+  enabled boolean default true,
+  last_polled timestamptz,
+  last_error text,
+  primary key (ats, board)
+);
+
+-- Answers you've approved once and want reused ("remember this answer")
+create table saved_answers (
+  question_key text primary key,   -- normalized question text
+  question text not null,
+  answer text not null,
+  updated_at timestamptz default now()
+);
+
+-- Ingest runs, for "Ingest returned 0 rows for 2 days" alerts
+create table ingest_runs (
+  id bigserial primary key,
+  source text not null,
+  started_at timestamptz default now(),
+  finished_at timestamptz,
+  rows_seen int, jobs_new int, jobs_closed int,
+  error text
+);
+
+insert into sources (id, label, default_tier) values
+  ('github-vanshb03', 'GitHub: vanshb03 Summer 2027', 1),
+  ('github-vanshb03-offseason', 'GitHub: vanshb03 Off-season', 1),
+  ('greenhouse-api', 'Greenhouse (company board)', 1),
+  ('lever-api', 'Lever (company board)', 1),
+  ('ashby-api', 'Ashby (company board)', 1),
+  ('manual', 'Manual add', 1);
+
+-- per-source last sighting, for "disappeared from the list → closed"
+alter table jobs add column source_last_seen jsonb not null default '{}'::jsonb;
+alter table jobs add column external_ids jsonb not null default '{}'::jsonb;

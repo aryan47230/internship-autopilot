@@ -1,0 +1,27 @@
+{
+  "name": "internship-autopilot",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "db:migrate": "tsx packages/core/src/migrate.ts",
+    "worker": "tsx apps/worker/src/main.ts",
+    "ingest": "tsx apps/worker/src/cli.ts ingest",
+    "web": "npm run dev -w apps/web",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
