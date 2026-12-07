@@ -63,6 +63,16 @@ Everything (database, web app, worker, browser) runs on one free VM with `docker
 
 Prefer a hosted database? Supabase's free plan also works (set `DATABASE_URL` and drop the `db` service). The worker queries it every minute, so it won't be paused for inactivity.
 
+## Run on your Windows laptop at sign-in (free)
+
+One time, from the repo folder in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-startup.ps1
+```
+
+If your Postgres is the `autopilot-db` Docker container, the installer sets it to restart automatically, and the startup script launches Docker Desktop and the container before anything else. From then on, every time you sign in, Windows starts the worker and the website in the background and opens http://localhost:3000. The worker scans for new jobs right away, every 2 hours while the laptop is on, and again when the laptop wakes from sleep. The **↻ Scan now** button in the header runs a scan on demand. Logs go to `storage\logs\`. Stop everything with `scripts\windows\stop.ps1`; remove the sign-in hook with `install-startup.ps1 -Uninstall`.
+
 ## Tests
 
 ```bash

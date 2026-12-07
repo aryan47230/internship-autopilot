@@ -234,3 +234,6 @@ create table worker_heartbeat (id boolean primary key default true check (id), a
 
 -- URLs pasted into the app; the worker fetches + ingests them (keeps network calls off the web tier)
 create table manual_queue (url text primary key, added_at timestamptz default now(), processed_at timestamptz, error text);
+
+-- "Scan now" button: the web app sets this, the worker's sweep picks it up.
+alter table settings add column scan_requested_at timestamptz;
