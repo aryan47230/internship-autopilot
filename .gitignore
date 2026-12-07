@@ -5,3 +5,4 @@ node_modules/
 .chrome-profile/
 storage/
 *.log
+apps/web/AGENTS.md

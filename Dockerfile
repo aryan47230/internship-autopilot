@@ -7,5 +7,5 @@ COPY apps/worker/package.json apps/worker/
 COPY apps/web/package.json apps/web/
 RUN npm ci
 COPY . .
-RUN npm run build -w apps/web
+RUN npm run web:build
 ENV NODE_ENV=production STORAGE_DIR=/data/storage CHROME_PROFILE_DIR=/data/chrome-profile
