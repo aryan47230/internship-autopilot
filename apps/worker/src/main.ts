@@ -5,6 +5,7 @@
  *  - ghosting: daily: submitted + no response for 30 days → ghosted
  * The web app only writes statuses; this process does all browser + Claude work.
  */
+import { pathToFileURL } from 'node:url';
 import { PgBoss } from 'pg-boss';
 import type { Browser } from 'playwright';
 import { db, randomGapMs, tx } from '@autopilot/core';
@@ -86,4 +87,4 @@ async function main() {
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => { console.error(e); process.exit(1); });
