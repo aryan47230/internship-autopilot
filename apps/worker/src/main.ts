@@ -14,6 +14,7 @@ import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { onShortlisted } from './pipeline.ts';
+import { rescoreJobs } from './rank.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -30,6 +31,7 @@ export async function runIngest() {
   log('ingest start');
   log('github', JSON.stringify(await ingestGithub()));
   log('boards', JSON.stringify(await ingestBoards()));
+  log('rank', JSON.stringify(await rescoreJobs()));
 }
 
 export async function sweep() {

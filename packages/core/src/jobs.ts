@@ -70,7 +70,7 @@ export async function upsertJob(c: pg.PoolClient | pg.Pool, j: JobInput, now = n
     `update jobs set apply_url=$2, ats=$3, jd_text=$4, pay=$5, source=$6, all_sources=$7, source_tier=$8,
        quality_score=$9, is_direct_link=$10, date_posted=$11, competition_score=$12, is_closed=$13,
        board_ref=coalesce(board_ref,$14), no_sponsorship = no_sponsorship or $15,
-       citizenship_required = citizenship_required or $16, last_seen=$17, hidden_reason=$18,
+       citizenship_required = citizenship_required or $16, last_seen=$17, hidden_reason=coalesce($18, hidden_reason),
        source_last_seen = source_last_seen || $19::jsonb,
        external_ids = external_ids || $20::jsonb
      where id=$1`,
