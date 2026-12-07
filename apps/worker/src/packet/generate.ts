@@ -53,7 +53,7 @@ export type PacketModel = (system: string, user: string) => Promise<ModelPacket>
 export function claudePacketModel(client = new Anthropic()): PacketModel {
   return async (system, user) => {
     const res = await client.messages.parse({
-      model: process.env.PACKET_MODEL ?? 'claude-sonnet-5-5',
+      model: process.env.PACKET_MODEL ?? 'claude-haiku-5-5',
       max_tokens: 16000,
       system,
       messages: [{ role: 'user', content: user }],
@@ -74,6 +74,25 @@ export function contactSearchUrls(company: string, school?: string): Record<stri
     engineers: li(`${company} software engineer`),
     xray: `https://www.google.com/search?q=${encodeURIComponent(`site:linkedin.com/in "${company}" "university recruiter"`)}`,
   };
+}
+
+/**
+ * $0 mode, used when ANTHROPIC_API_KEY is not set: no AI writing. Standard fields, EEO and
+ * authorization still fill from Profile and saved answers; every other question comes to you
+ * on the review screen, and "Remember this answer" makes the next form fill itself.
+ */
+export const noAiPacketModel: PacketModel = async (_system, user) => {
+  const qs = [...user.matchAll(/^\d+\. (.+)$/gm)].map((m) => m[1]);
+  return {
+    fit_score: 50, fit_summary: ['No AI summary (running without an API key)'], resume_choice: 'master',
+    tailored_bullets: [], cover_letter: null,
+    answers: qs.map((q) => ({ question: q, answer: `[NEEDS INPUT: ${q}]` })),
+    contacts: { recruiter_note: '', alumni_note: '', followup_message: '' }, needs_input: [],
+  };
+};
+
+export function packetModelFromEnv(): PacketModel {
+  return process.env.ANTHROPIC_API_KEY ? claudePacketModel() : noAiPacketModel;
 }
 
 const NEEDS = /\[NEEDS INPUT:?\s*([^\]]*)\]/i;

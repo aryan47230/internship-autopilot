@@ -77,3 +77,14 @@ describe('packet post-processing (rules enforced in code, not the prompt)', () =
     expect(p.answers['Favorite project?']).toBe('Course Planner');
   });
 });
+
+describe('$0 mode (no API key)', () => {
+  it('fills from profile and sends custom questions to you', async () => {
+    const { noAiPacketModel } = await import('../apps/worker/src/packet/generate.ts');
+    const p = await generatePacket({ job: { company: 'Acme', role: 'SWE Intern', location: null, ats: 'greenhouse', jd_text: '', apply_url: null }, questions: ['Why Acme?', 'Are you legally authorized to work in the US?', 'Favorite project?'], profile: profile as any, savedAnswers: [{ question: 'Favorite project?', answer: 'Course Planner' }], resumes: [] }, noAiPacketModel);
+    expect(p.answers['Why Acme?']).toMatch(/NEEDS INPUT/);
+    expect(p.answers['Are you legally authorized to work in the US?']).toBe('Yes');
+    expect(p.answers['Favorite project?']).toBe('Course Planner');
+    expect(p.field_values.Email).toBe('alex@example.com');
+  });
+});

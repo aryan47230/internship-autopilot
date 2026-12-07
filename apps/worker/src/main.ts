@@ -11,7 +11,7 @@ import { db, randomGapMs, tx } from '@autopilot/core';
 import { dryRun, submit } from './apply/engine.ts';
 import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
-import { claudePacketModel } from './packet/generate.ts';
+import { packetModelFromEnv } from './packet/generate.ts';
 import { onShortlisted } from './pipeline.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -30,7 +30,7 @@ export async function sweep() {
   const { rows: todo } = await db().query(`select id from applications where status = 'shortlisted' order by updated_at limit 3`);
   for (const r of todo) {
     log('packet+dry-run', r.id);
-    try { await onShortlisted(r.id, { browser: await getBrowser(), model: claudePacketModel() }); }
+    try { await onShortlisted(r.id, { browser: await getBrowser(), model: packetModelFromEnv() }); }
     catch (e: any) {
       log('packet failed', r.id, e?.message);
       await tx('system', (c) => c.query(`update applications set status='needs_input', notes=concat_ws(E'\n', notes, $2::text) where id=$1`, [r.id, `Packet failed: ${e?.message}`]));
