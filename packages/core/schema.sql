@@ -227,3 +227,4 @@ insert into sources (id, label, default_tier) values
 -- per-source last sighting, for "disappeared from the list → closed"
 alter table jobs add column source_last_seen jsonb not null default '{}'::jsonb;
 alter table jobs add column external_ids jsonb not null default '{}'::jsonb;
+alter table packets add column cover_letter_pdf_path text;

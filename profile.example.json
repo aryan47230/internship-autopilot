@@ -1,0 +1,18 @@
+{
+  "name": { "first": "Alex", "last": "Example" },
+  "email": "alex@example.com",
+  "phone": "+1 555 010 0000",
+  "location": "Champaign, IL",
+  "willing_to_relocate": true,
+  "links": { "linkedin": "https://www.linkedin.com/in/your-handle", "github": "https://github.com/your-handle" },
+  "education": [{ "school": "University of Illinois Urbana-Champaign", "degree": "B.S.", "major": "Computer Science", "grad_month": "May", "grad_year": 2028, "coursework": ["Data Structures", "Algorithms", "Systems Programming"] }],
+  "work_authorization": { "authorized_us": true, "needs_sponsorship_now": false, "needs_sponsorship_future": false, "clearance": null },
+  "skills": { "languages": ["Python", "Java", "TypeScript", "C++"], "frameworks": ["React", "Node.js"], "tools": ["Git", "Docker", "PostgreSQL"] },
+  "experience": [{ "org": "Example Lab", "title": "Undergraduate Researcher", "start": "Aug 2025", "end": "Present", "bullets": ["Built a data pipeline in Python that processes 2M records nightly"] }],
+  "projects": [{ "name": "Course Planner", "link": "https://github.com/your-handle/planner", "tech": ["TypeScript", "React"], "bullets": ["Built a schedule planner used by 300 students"] }],
+  "talking_points": [],
+  "eeo_defaults": {},
+  "approved_attestations": [],
+  "start_availability": "May 2027",
+  "how_did_you_hear": "Online job board"
+}

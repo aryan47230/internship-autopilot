@@ -67,7 +67,7 @@ export const EEO_PATTERNS = /\b(gender|sex|race|ethnic|hispanic|latino|veteran|d
 /** Legal attestations / e-signatures → always needs_input unless pre-approved (rule 4). */
 export const ATTESTATION_PATTERNS = /\b(i (hereby )?(certify|attest|acknowledge|agree|consent)|signature|sign(ed)? (here|below)|background check|e-?sign|under penalty|truthful and complete)\b/i;
 /** Questions where answering "yes" without Profile support is forbidden (rule 5). */
-export const CLAIM_PATTERNS = /\b(clearance|security clearance|authori[sz]ed to work|work authori[sz]ation|citizen|require (visa )?sponsorship|sponsorship|years of experience|proficien|certif)/i;
+export const CLAIM_PATTERNS = /\b(clearance|security clearance|authori[sz]ed to work|work authori[sz]ation|citizen|require (visa )?sponsorship|sponsorship|years of (\w+ ){0,3}experience|experience (with|in) .{0,30}\?\s*$|proficien|certif|licen[sc]e)/i;
 
 /** Hash of the form's structure: same labels/types/required/options → same fingerprint. */
 export async function formFingerprint(fields: { label: string; type: string; required: boolean; options?: string[] }[]): Promise<string> {

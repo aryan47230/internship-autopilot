@@ -4,3 +4,4 @@ export * from './quality.ts';
 export * from './safety.ts';
 export * from './db.ts';
 export * from './jobs.ts';
+export * from './profile.ts';
