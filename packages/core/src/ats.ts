@@ -51,7 +51,7 @@ export function boardFromUrl(url: string | null | undefined): { ats: 'greenhouse
 export const SUPPORTED_APPLY_ATS: Ats[] = ['greenhouse', 'lever', 'ashby'];
 
 /** Known ATS / employer-owned hosts count as "direct". Aggregators don't. */
-const AGGREGATOR_HOSTS = /(indeed|glassdoor|ziprecruiter|simplyhired|builtin|monster|careerbuilder|linkedin|handshake|wellfound|talent\.com|jooble|adzuna)\./i;
+const AGGREGATOR_HOSTS = /(go\.vansh\.nyc|simplify\.jobs|indeed|glassdoor|ziprecruiter|simplyhired|builtin|monster|careerbuilder|linkedin|handshake|wellfound|talent\.com|jooble|adzuna)\./i;
 export function isDirectLink(url: string | null | undefined): boolean {
   if (!url) return false;
   try {

@@ -1,0 +1,89 @@
+/**
+ * Worker process (spec 11, scheduler.ts). Runs on the always-on VM.
+ *  - ingest:  every 2 hours (GitHub lists + watched ATS boards)
+ *  - sweep:   every minute: shortlisted → packet + dry run; approved → submit
+ *  - ghosting: daily: submitted + no response for 30 days → ghosted
+ * The web app only writes statuses; this process does all browser + Claude work.
+ */
+import { PgBoss } from 'pg-boss';
+import type { Browser } from 'playwright';
+import { db, randomGapMs, tx } from '@autopilot/core';
+import { dryRun, submit } from './apply/engine.ts';
+import { launchBrowser } from './browser.ts';
+import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
+import { packetModelFromEnv } from './packet/generate.ts';
+import { onShortlisted } from './pipeline.ts';
+
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+
+let browser: Browser | null = null;
+async function getBrowser() {
+  if (!browser || !browser.isConnected()) browser = await launchBrowser();
+  return browser;
+}
+
+let nextSubmitAt = 0;
+
+export async function sweep() {
+  await db().query(`insert into worker_heartbeat (id, at) values (true, now()) on conflict (id) do update set at = now()`);
+  // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
+  const { rows: todo } = await db().query(`select id from applications where status = 'shortlisted' order by updated_at limit 3`);
+  for (const r of todo) {
+    log('packet+dry-run', r.id);
+    try { await onShortlisted(r.id, { browser: await getBrowser(), model: packetModelFromEnv() }); }
+    catch (e: any) {
+      log('packet failed', r.id, e?.message);
+      await tx('system', (c) => c.query(`update applications set status='needs_input', notes=concat_ws(E'\n', notes, $2::text) where id=$1`, [r.id, `Packet failed: ${e?.message}`]));
+    }
+  }
+  // 1b) edited packets (status packet_drafted, idle > 1 min) → re-dry-run
+  const { rows: edited } = await db().query(
+    `select id from applications where status = 'packet_drafted' and updated_at < now() - interval '1 minute' order by updated_at limit 3`);
+  for (const r of edited) { log('re-dry-run', r.id); await dryRun(r.id, { browser: await getBrowser() }); }
+  // 1c) URLs pasted into the app
+  const { rows: urls } = await db().query(`select url from manual_queue where processed_at is null limit 5`);
+  for (const u of urls) {
+    try { await manualAdd(u.url); await db().query(`update manual_queue set processed_at = now() where url = $1`, [u.url]); }
+    catch (e: any) { await db().query(`update manual_queue set processed_at = now(), error = $2 where url = $1`, [u.url, String(e?.message ?? e)]); }
+  }
+  // 2) approved → submit, respecting the random 30–120 s gap
+  if (Date.now() < nextSubmitAt) return;
+  const { rows: [next] } = await db().query(`select id from applications where status = 'approved' order by approved_at limit 1`);
+  if (next) {
+    log('submit', next.id);
+    const r = await submit(next.id, { browser: await getBrowser() });
+    log('submit result', next.id, r.result, r.detail);
+    const { rows: [s] } = await db().query(`select min_gap_seconds, max_gap_seconds from settings`);
+    nextSubmitAt = Date.now() + (r.retryAfterMs ?? randomGapMs(s.min_gap_seconds, s.max_gap_seconds));
+  }
+}
+
+export async function ghosting() {
+  const { rowCount } = await tx('system', (c) => c.query(
+    `update applications set status = 'ghosted'
+      where status = 'submitted' and first_response_at is null and submitted_at < now() - interval '30 days'`));
+  log('ghosted', rowCount);
+}
+
+async function main() {
+  const boss = new PgBoss(process.env.DATABASE_URL!);
+  boss.on('error', (e) => log('pg-boss error', e));
+  await boss.start();
+  for (const q of ['ingest', 'sweep', 'ghosting']) await boss.createQueue(q);
+  await boss.schedule('ingest', '7 */2 * * *');
+  await boss.schedule('sweep', '* * * * *');
+  await boss.schedule('ghosting', '15 9 * * *');
+  await boss.work('ingest', async () => {
+    log('ingest start');
+    log('github', JSON.stringify(await ingestGithub()));
+    log('boards', JSON.stringify(await ingestBoards()));
+  });
+  await boss.work('sweep', async () => { await sweep(); });
+  await boss.work('ghosting', async () => { await ghosting(); });
+  await boss.send('ingest', {}); // run once at boot
+  log('worker started');
+  const stop = async () => { log('stopping'); await boss.stop(); await browser?.close(); process.exit(0); };
+  process.on('SIGINT', stop); process.on('SIGTERM', stop);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e); process.exit(1); });

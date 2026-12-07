@@ -1,0 +1,61 @@
+/**
+ * Shortlist → packet → dry run (spec 3.3–3.4). If the dry run finds questions the
+ * packet didn't answer, the packet is regenerated once with those questions, then
+ * dry-run again. Still unanswerable → needs_input for you.
+ */
+import type { Browser } from 'playwright';
+import { db, tx, type Profile } from '@autopilot/core';
+import { dryRun, type EngineDeps } from './apply/engine.ts';
+import { generatePacket, type PacketModel } from './packet/generate.ts';
+import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
+import { putFile } from './storage.ts';
+
+export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser }
+
+export async function buildPacket(appId: string, questions: string[], deps: PipelineDeps): Promise<number> {
+  const { rows: [a] } = await db().query(
+    `select a.id, j.company, j.role, j.location, j.ats, j.jd_text, j.apply_url, j.id as job_id
+       from applications a join jobs j on j.id = a.job_id where a.id = $1`, [appId]);
+  const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
+  if (!prof) throw new Error('Save your profile first (Profile screen)');
+  const profile = prof.data as Profile;
+  const { rows: saved } = await db().query(`select question, answer from saved_answers`);
+  const { rows: resumes } = await db().query(`select label from resumes order by created_at`);
+
+  const p = await generatePacket({
+    job: a, questions, profile, savedAnswers: saved, resumes,
+    wantsCoverLetter: questions.some((q) => /cover letter/i.test(q)),
+  }, deps.model);
+
+  const { rows: [{ v }] } = await db().query(`select coalesce(max(version),0)+1 as v from packets where application_id=$1`, [appId]);
+  const pdf = await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets));
+  const resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, pdf);
+  let coverPath: string | null = null;
+  if (p.cover_letter) {
+    const html = `<!doctype html><html><body style="font:11pt/1.45 Helvetica,Arial,sans-serif;margin:0.8in;white-space:pre-wrap">${p.cover_letter.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</body></html>`;
+    coverPath = await putFile(`resumes/${appId}/cover-v${v}.pdf`, await renderResumePdf(deps.browser, html));
+  }
+
+  await tx('system', async (c) => {
+    await c.query(
+      `insert into packets (application_id, version, fit_summary, tailored_bullets, cover_letter, answers, field_values,
+         needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [appId, v, p.fit_summary.join('\n'), JSON.stringify(p.tailored_bullets), p.cover_letter, p.answers, p.field_values,
+       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, p.contacts, p.resume_choice]);
+    await c.query(`update jobs set fit_score=$2 where id=$1`, [a.job_id, p.fit_score]);
+    await c.query(`update applications set status='packet_drafted', packet_edited_at=now() where id=$1`, [appId]);
+  });
+  return v;
+}
+
+export async function onShortlisted(appId: string, deps: PipelineDeps) {
+  await buildPacket(appId, [], deps);
+  let out = await dryRun(appId, deps);
+  if (out.newQuestions.length || out.unfilledRequired.length) {
+    // Regenerate once with the real form questions, then dry-run again.
+    await buildPacket(appId, [...out.newQuestions, ...out.unfilledRequired], deps);
+    out = await dryRun(appId, deps);
+  }
+  return out;
+}

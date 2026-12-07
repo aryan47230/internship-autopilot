@@ -1,0 +1,41 @@
+# Free setup: one always-on VM (e.g. Oracle Cloud Always Free, Arm) runs everything,
+# including Postgres. Put secrets in .env on the VM (never in git).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: autopilot
+      POSTGRES_DB: autopilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U autopilot"], interval: 5s, retries: 20 }
+    restart: unless-stopped
+  migrate:
+    build: .
+    command: npm run db:migrate
+    env_file: .env
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    build: .
+    command: npm start -w apps/web
+    env_file: .env
+    volumes: [data:/data]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    restart: unless-stopped
+  worker:
+    build: .
+    command: npx tsx apps/worker/src/main.ts
+    env_file: .env
+    volumes: [data:/data]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${APP_DOMAIN:?set APP_DOMAIN in .env} --to web:3000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+    restart: unless-stopped
+volumes:
+  pg: {}
+  data: {}
+  caddy: {}
