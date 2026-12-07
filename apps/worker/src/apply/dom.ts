@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 /**
  * Field discovery + filling that works on plain HTML forms (Greenhouse, Lever, Ashby all
  * render labelled inputs). Runs inside the page via page.evaluate.
@@ -130,7 +131,7 @@ export async function fillDom(page: Page, plan: Assignment[], files: Files): Pro
           const path = a.value === '@resume' ? files.resume : a.value === '@cover_letter' ? files.cover_letter : undefined;
           if (!path) throw new Error('no file to upload');
           await loc.setInputFiles(path);
-          row.value_filled = path.split('/').pop()!;
+          row.value_filled = basename(path);
           break;
         }
         case 'select': {
