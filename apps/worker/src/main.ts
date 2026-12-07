@@ -24,9 +24,22 @@ async function getBrowser() {
 }
 
 let nextSubmitAt = 0;
+let lastSweepAt = Date.now();
+
+export async function runIngest() {
+  log('ingest start');
+  log('github', JSON.stringify(await ingestGithub()));
+  log('boards', JSON.stringify(await ingestBoards()));
+}
 
 export async function sweep() {
   await db().query(`insert into worker_heartbeat (id, at) values (true, now()) on conflict (id) do update set at = now()`);
+  // 0) "Scan now" button in the app
+  // 0b) the laptop just woke from sleep (no sweep for 10+ minutes) → scan
+  const { rowCount: scan } = await db().query(`update settings set scan_requested_at = null where scan_requested_at is not null`);
+  const woke = Date.now() - lastSweepAt > 10 * 60_000;
+  lastSweepAt = Date.now();
+  if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(); }
   // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
   const { rows: todo } = await db().query(`select id from applications where status = 'shortlisted' order by updated_at limit 3`);
   for (const r of todo) {
@@ -74,11 +87,7 @@ async function main() {
   await boss.schedule('ingest', '7 */2 * * *');
   await boss.schedule('sweep', '* * * * *');
   await boss.schedule('ghosting', '15 9 * * *');
-  await boss.work('ingest', async () => {
-    log('ingest start');
-    log('github', JSON.stringify(await ingestGithub()));
-    log('boards', JSON.stringify(await ingestBoards()));
-  });
+  await boss.work('ingest', runIngest);
   await boss.work('sweep', async () => { await sweep(); });
   await boss.work('ghosting', async () => { await ghosting(); });
   await boss.send('ingest', {}); // run once at boot

@@ -132,3 +132,9 @@ export async function addManualUrl(fd: FormData) {
   await db().query(`insert into manual_queue (url) values ($1) on conflict do nothing`, [url]);
   revalidatePath('/jobs');
 }
+
+export async function requestScan() {
+  await requireAuth();
+  await db().query(`update settings set scan_requested_at = now()`);
+  revalidatePath('/');
+}
