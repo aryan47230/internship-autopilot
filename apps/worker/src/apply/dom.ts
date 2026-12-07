@@ -5,7 +5,13 @@
 import type { Page } from 'playwright';
 import type { Assignment, Blocker, FieldType, FillReport, FormField, Files } from './types.ts';
 
+/** tsx/esbuild (keepNames) wraps functions in __name(); define it in the page so evaluate() bodies run. */
+async function shimNames(page: Page) {
+  await page.evaluate('globalThis.__name ??= (f) => f');
+}
+
 export async function discoverDomFields(page: Page, rootSelector = 'form, [role=form], main, body'): Promise<FormField[]> {
+  await shimNames(page);
   return page.evaluate((rootSel) => {
     const root = (document.querySelector(rootSel) ?? document.body) as HTMLElement;
     const visible = (el: Element) => {
@@ -176,6 +182,7 @@ export async function fillDom(page: Page, plan: Assignment[], files: Files): Pro
 
 /** A *visible* CAPTCHA challenge or a login wall. Invisible risk-scoring badges are not blockers. */
 export async function detectBlockers(page: Page): Promise<Blocker | null> {
+  await shimNames(page);
   return page.evaluate(() => {
     const vis = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); const s = getComputedStyle(el as HTMLElement); return r.width > 30 && r.height > 30 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
     const frames = Array.from(document.querySelectorAll('iframe'));

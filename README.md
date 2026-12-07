@@ -1,0 +1,72 @@
+# Internship Autopilot
+
+Finds internships, writes each application, shows you exactly what will be sent, and submits **only after you approve it**.
+
+**Status: Phase 1 (core loop).** See [what's built](#whats-built) and [what's not yet](#not-built-yet).
+
+## How it works
+
+```
+INGEST → TRIAGE → PACKET → DRY RUN → REVIEW → APPROVE → SUBMIT
+(auto)    (you)   (auto)    (auto)    (you)     (you)    (auto)
+```
+
+1. **Ingest** (every 2 h): the [vanshb03/Summer2027-Internships](https://github.com/vanshb03/Summer2027-Internships) list (`README.md` + `OFFSEASON_README.md`, branch `dev`) and every Greenhouse / Lever / Ashby board on your watch list. Same role from several places = one job; the best-tier link wins. Any company seen on a known ATS gets its board watched automatically.
+2. **Triage** on the Jobs page: Shortlist, Skip, or ★ priority. Sorted by Best match (fit, source quality, freshness, competition).
+3. **Packet**: Claude writes answers, tailored bullets and outreach notes from your Profile only. A tailored resume PDF is rendered.
+4. **Dry run**: a real browser opens the form, fills every field, uploads the resume, screenshots it, and **does not submit**. Questions the packet missed trigger one regeneration; anything still unanswerable becomes "needs input".
+5. **Review → Approve & Apply**: the review page shows the resume, every field value, every answer, and the screenshots. Edits create a new packet version and a new dry run.
+6. **Submit**: the worker re-fills the same values and compares the form's fingerprint with the dry run you approved. Any difference, a new required field, or a visible CAPTCHA stops it and sends it back to you.
+
+## Safety rules (enforced in code: `packages/core/src/safety.ts`, `apps/worker/src/apply/engine.ts`)
+
+- Submit only when status is `approved`, the approval is newer than the last packet edit, and there's a clean dry run for the current packet version.
+- Form changed, required field empty, or new question → no submit.
+- **Visible CAPTCHA or bot check → stop.** It's never solved or bypassed.
+- EEO questions use only your saved Profile answers (default "Decline to self-identify"). Attestations / signatures always need you. Authorization, sponsorship and clearance answers come from Profile, never from the model.
+- Max 25/day, 3/hour per ATS, random 30–120 s gaps. One submission per job, ever.
+- **Kill switch** in the header. Submissions start **paused** on a fresh install.
+- Every submission keeps a confirmation screenshot.
+- LinkedIn Easy Apply and Handshake are **never automated** and are not scraped.
+
+## Setup
+
+You need: Node 22+, Postgres (Supabase free tier works), an Anthropic API key, and for production a small VM.
+
+```bash
+npm install
+cp .env.example .env            # fill in DATABASE_URL, ANTHROPIC_API_KEY, APP_PASSWORD, SESSION_SECRET
+npx playwright install chromium # or set CHROME_EXECUTABLE to an installed Chrome
+npm run db:migrate
+npm run ingest                  # first ingest (resolving short links takes a few minutes the first time)
+npm run web                     # http://localhost:3000
+npm run worker                  # in another terminal: packets, dry runs, submits, scheduled ingest
+```
+
+Then open **Profile**, replace the example with your real details, and save. Add companies under **Settings → Company career boards** (e.g. `greenhouse` / `stripe`).
+
+CLI helpers: `npx tsx apps/worker/src/cli.ts add <job-url>` · `... watch greenhouse <board> "Company"`.
+
+### Deploy (24/7)
+
+On a small VM (Hetzner CX22 / Fly / Railway): copy the repo, write `.env` (plus `APP_DOMAIN=autopilot.yourdomain.com`), then `docker compose up -d`. Caddy gives you HTTPS. Point `DATABASE_URL` at Supabase. Phase 1 stores resumes and screenshots on the VM's disk, so the web app runs on the VM too; moving files to Supabase Storage (so the web app can live on Vercel) is a Phase 2 item.
+
+## Tests
+
+```bash
+npm test   # needs a Postgres you can create databases on: TEST_DATABASE_ADMIN_URL, and Chrome/Chromium
+```
+
+40 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop).
+
+## What's built
+
+Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Greenhouse/Lever/Ashby, manual add, auto-discovery, dedupe, closed detection), source tiers and quality score with Tier 4 hidden, job browser with board/date/ATS filters and Best match / Most recent / Best source sorts, packet generation + tailored resume PDF, Greenhouse/Lever/Ashby adapters with dry run and gated submit, review screen with Approve & Apply, kill switch, applications table, KPI tiles, worker heartbeat and sources health.
+
+## Not built yet
+
+- Gmail inbox watcher, Sankey + full dashboard, swipe deck, Sheets mirror, push notifications, contacts screen (Phase 2)
+- Workday / SmartRecruiters / generic adapters (Phase 2)
+- Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
+- noVNC remote login (only needed for Workday or opt-in connectors)
+- **Not planned:** logged-in LinkedIn / Handshake scraping (spec 14.4 session mode). Both sites' terms prohibit automated access and LinkedIn restricts accounts for it. Use their email alerts instead (Phase 2 alert-email ingest).

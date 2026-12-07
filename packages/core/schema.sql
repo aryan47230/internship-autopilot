@@ -228,3 +228,9 @@ insert into sources (id, label, default_tier) values
 alter table jobs add column source_last_seen jsonb not null default '{}'::jsonb;
 alter table jobs add column external_ids jsonb not null default '{}'::jsonb;
 alter table packets add column cover_letter_pdf_path text;
+
+-- Dashboard header shows "Worker ● online" when this is recent (spec 4.4)
+create table worker_heartbeat (id boolean primary key default true check (id), at timestamptz not null);
+
+-- URLs pasted into the app; the worker fetches + ingests them (keeps network calls off the web tier)
+create table manual_queue (url text primary key, added_at timestamptz default now(), processed_at timestamptz, error text);
