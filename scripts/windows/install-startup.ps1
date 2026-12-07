@@ -4,6 +4,12 @@ param([switch]$Uninstall)
 $Link = Join-Path ([Environment]::GetFolderPath('Startup')) 'Internship Autopilot.lnk'
 if ($Uninstall) { Remove-Item $Link -ErrorAction SilentlyContinue; "Removed $Link"; return }
 $Start = Join-Path $PSScriptRoot 'start.ps1'
+# If Postgres runs in Docker, have Docker bring the container back after reboots.
+$DbContainer = if ($env:AUTOPILOT_DB_CONTAINER) { $env:AUTOPILOT_DB_CONTAINER } else { 'autopilot-db' }
+if (Get-Command docker -ErrorAction SilentlyContinue) {
+  & docker update --restart unless-stopped $DbContainer 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) { "Docker container $DbContainer will restart automatically." }
+}
 $sh = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)
 $sh.TargetPath = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
 $sh.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Start`""
