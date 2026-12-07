@@ -12,12 +12,12 @@ services:
     restart: unless-stopped
   migrate:
     build: .
-    command: npm run db:migrate
+    command: npx tsx packages/core/src/migrate.ts
     env_file: .env
     depends_on: { db: { condition: service_healthy } }
   web:
     build: .
-    command: npm start -w apps/web
+    command: npm run web:start
     env_file: .env
     volumes: [data:/data]
     depends_on: { migrate: { condition: service_completed_successfully } }

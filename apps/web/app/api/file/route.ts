@@ -8,7 +8,7 @@ const TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png'
 export async function GET(req: Request) {
   if (!(await isAuthed())) return new Response('Unauthorized', { status: 401 });
   const rel = new URL(req.url).searchParams.get('path') ?? '';
-  const root = resolve(/*turbopackIgnore: true*/ process.env.STORAGE_DIR ?? './storage');
+  const root = resolve(/*turbopackIgnore: true*/ process.env.STORAGE_DIR || './storage');
   const abs = resolve(/*turbopackIgnore: true*/ join(root, normalize(rel)));
   if (!abs.startsWith(root + sep)) return new Response('Bad path', { status: 400 });
   try {
