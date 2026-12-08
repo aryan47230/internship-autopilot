@@ -15,6 +15,7 @@ import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
+import { sheetDue, syncSheet } from './sheets/mirror.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -55,6 +56,8 @@ export async function sweep() {
   const woke = Date.now() - lastSweepAt > 10 * 60_000;
   lastSweepAt = Date.now();
   if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(!!scan); }
+  // 0c) Google Sheets mirror: after any change, or every 15 minutes
+  if (await sheetDue()) log('sheets', JSON.stringify(await syncSheet()));
   // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
   //    packet_only (Generate packet from a JD) → packet only; never opens or submits the form
   const { rows: todo } = await db().query(

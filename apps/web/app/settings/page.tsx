@@ -1,5 +1,7 @@
 import { requireAuth } from '@/lib/auth';
-import { addBoard, saveSettings, setSourceTier } from '@/lib/actions';
+import { appsScriptSource } from '@autopilot/core/sheets';
+import { addBoard, saveSettings, saveSheetsUrl, setSourceTier, syncSheetNow } from '@/lib/actions';
+import { CopyButton } from '../review/[id]/copy';
 import { db } from '@/lib/db';
 import { ago } from '@/lib/format';
 
@@ -19,6 +21,30 @@ export default async function Settings() {
         <label>Target season year<input name="target_season" defaultValue={s.target_season} className="input" /></label>
         <div><button className="btn">Save</button></div>
       </form>
+
+      <section className="card space-y-2 text-sm" id="sheets">
+        <h2 className="font-semibold">Google Sheets tracker</h2>
+        {s.sheets_url
+          ? <p>Your sheet: <a className="underline" href={s.sheets_url} target="_blank" rel="noreferrer">Internship Autopilot</a> · updates within a minute of any change ·
+              last sync {s.sheets_synced_at ? ago(s.sheets_synced_at) : 'never'}{s.sheets_error && <span className="text-red-600"> · {s.sheets_error}</span>}</p>
+          : <p className="text-zinc-500">Not set up yet. One time, about 2 minutes, all in your browser. The app then creates the spreadsheet in your Google Drive and keeps every application in it up to date. Job links you paste into its <b>Manual Add</b> tab get imported.</p>}
+        {s.sheets_webhook_url && !s.sheets_url && <p>{s.sheets_error ? <span className="text-red-600">Last try failed: {s.sheets_error}</span> : 'Connecting... refresh in a minute.'}</p>}
+        <details open={!s.sheets_webhook_url}>
+          <summary className="cursor-pointer">{s.sheets_webhook_url ? 'Setup steps' : 'Set it up'}</summary>
+          <ol className="ml-5 mt-2 list-decimal space-y-1">
+            <li>Open <a className="underline" href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com → New project</a> (signed in to the Google account that should own the sheet).</li>
+            <li>Delete what's in the editor, then paste this script: <CopyButton text={appsScriptSource(s.sheets_secret)} /></li>
+            <li>Click <b>Deploy → New deployment</b>, gear icon → <b>Web app</b>. Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>, then <b>Deploy</b> and allow access when Google asks.</li>
+            <li>Copy the <b>Web app URL</b> (ends in <code>/exec</code>) and paste it here:</li>
+          </ol>
+          <form action={saveSheetsUrl} className="mt-2 flex flex-wrap gap-2">
+            <input name="url" defaultValue={s.sheets_webhook_url ?? ''} placeholder="https://script.google.com/macros/s/.../exec" className="input w-[28rem] max-w-full" />
+            <button className="btn">Save</button>
+          </form>
+          <p className="mt-1 text-xs text-zinc-500">The script only accepts updates carrying your private key, which is already inside it. "Anyone" lets the app reach it without a Google login; it can't read your Drive.</p>
+        </details>
+        {s.sheets_webhook_url && <form action={syncSheetNow}><button className="btn">Sync now</button></form>}
+      </section>
 
       <section className="card text-sm">
         <h2 className="mb-2 font-semibold">Sources (override a tier to promote or demote a board)</h2>

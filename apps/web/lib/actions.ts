@@ -172,3 +172,23 @@ export async function requestScan() {
   await db().query(`update settings set scan_requested_at = now()`);
   revalidatePath('/');
 }
+
+export async function saveSheetsUrl(fd: FormData) {
+  await requireAuth();
+  const raw = String(fd.get('url') ?? '').trim();
+  let url: string | null = null;
+  if (raw) {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.hostname !== 'script.google.com' || !/\/exec$/.test(u.pathname))
+      throw new Error('Paste the Web app URL from Apps Script (https://script.google.com/macros/s/.../exec).');
+    url = u.href;
+  }
+  await db().query(`update settings set sheets_webhook_url = $1, sheets_synced_at = null, sheets_error = null`, [url]);
+  revalidatePath('/settings');
+}
+
+export async function syncSheetNow() {
+  await requireAuth();
+  await db().query(`update settings set sheets_synced_at = null, sheets_error = null`);
+  revalidatePath('/settings');
+}
