@@ -10,5 +10,7 @@ for (const p of [resolve(process.cwd(), '.env'), resolve(process.cwd(), '../../.
 const config: NextConfig = {
   transpilePackages: ['@autopilot/core'],
   serverExternalPackages: ['pg'],
+  // Buttons and forms must also work through your private Tailscale link (https://<laptop>.<tailnet>.ts.net).
+  experimental: { serverActions: { allowedOrigins: ['*.ts.net'] } },
 };
 export default config;

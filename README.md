@@ -65,15 +65,17 @@ Everything (database, web app, worker, browser) runs on one free VM with `docker
 
 Prefer a hosted database? Supabase's free plan also works (set `DATABASE_URL` and drop the `db` service). The worker queries it every minute, so it won't be paused for inactivity.
 
-## Run on your Windows laptop at sign-in (free)
+## Run on your Windows laptop with just a link (free)
 
-One time, from the repo folder in PowerShell:
+Double-click **`Install Internship Autopilot.cmd`** in the repo folder once. The first run takes a few minutes because it builds the website. After that:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\windows\install-startup.ps1
-```
+- Every time you sign in, Windows starts Internship Autopilot in the background, with no windows. That covers Docker Desktop and the `autopilot-db` container, the worker and the website (production build).
+- At each start it pulls the latest code from GitHub. It only installs, migrates and rebuilds when something changed.
+- If Tailscale is installed and signed in, it keeps **Tailscale Serve** pointed at the site. Your link is `https://<laptop>.<tailnet>.ts.net`, which is private to your devices. The link is saved in `storage\url.txt`.
+- Desktop shortcuts: **Internship Autopilot** opens your link. **Restart Internship Autopilot** restarts everything and picks up updates right away.
+- The worker scans for jobs at start, every 2 hours, on wake from sleep, and when you press **↻ Scan now**.
 
-If your Postgres is the `autopilot-db` Docker container, the installer sets it to restart automatically, and the startup script launches Docker Desktop and the container before anything else. From then on, every time you sign in, Windows starts the worker and the website in the background and opens http://localhost:3000. The worker scans for new jobs right away, every 2 hours while the laptop is on, and again when the laptop wakes from sleep. The **↻ Scan now** button in the header runs a scan on demand. Logs go to `storage\logs\`. Stop everything with `scripts\windows\stop.ps1`; remove the sign-in hook with `install-startup.ps1 -Uninstall`.
+The laptop must be on and awake for the link to work. Logs are in `storage\logs\`. To remove it, run `scripts\windows\install.ps1 -Uninstall`.
 
 ## Tests
 
