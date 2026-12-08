@@ -1,6 +1,7 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { canonicalUrl, upsertJob } from '@autopilot/core';
 import { normalizeQuestion } from '@autopilot/core/profile';
 import { checkPassword, endSession, requireAuth, startSession } from './auth';
 import { db, tx } from './db';
@@ -36,7 +37,7 @@ export async function approve(appId: string) {
   await requireAuth();
   const res = await tx('user', (c) => c.query(
     `update applications set status = 'approved', approved_at = now()
-      where id = $1 and status = 'dry_run_ok' returning id`, [appId]));
+      where id = $1 and status = 'dry_run_ok' and not packet_only returning id`, [appId]));
   if (!res.rowCount) throw new Error('Only applications with a clean dry run can be approved');
   revalidatePath(`/review/${appId}`);
 }
@@ -69,15 +70,15 @@ export async function saveEdits(appId: string, fd: FormData) {
   await tx('user', async (c) => {
     await c.query(
       `insert into packets (application_id, version, fit_summary, tailored_bullets, cover_letter, answers, field_values, needs_input,
-                            resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+                            resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [appId, p.version + 1, p.fit_summary, JSON.stringify(p.tailored_bullets), cover, answers, p.field_values,
        JSON.stringify([
          ...Object.entries(answers).filter(([, a]) => /\[NEEDS INPUT/i.test(a)).map(([q]) => q),
          ...(p.needs_input ?? []).filter((n: string) => n.startsWith('Warning')),
        ]),
-       p.resume_pdf_path, cover === p.cover_letter ? p.cover_letter_pdf_path : null, p.contacts, p.resume_choice]);
-    await c.query(`update applications set status = 'packet_drafted', packet_edited_at = now(), approved_at = null where id = $1`, [appId]);
+       p.resume_pdf_path, cover === p.cover_letter ? p.cover_letter_pdf_path : null, p.contacts, p.resume_choice, p.resume_tex_path]);
+    await c.query(`update applications set status = case when submitted_at is not null then status when packet_only then 'ready_for_review'::app_status else 'packet_drafted'::app_status end, packet_edited_at = now(), approved_at = null where id = $1`, [appId]);
     for (const [q, a] of remember) {
       await c.query(`insert into saved_answers (question_key, question, answer) values ($1, $2, $3)
                      on conflict (question_key) do update set answer = excluded.answer, updated_at = now()`, [normalizeQuestion(q), q, a]);
@@ -131,6 +132,39 @@ export async function addManualUrl(fd: FormData) {
   try { new URL(url); } catch { return; }
   await db().query(`insert into manual_queue (url) values ($1) on conflict do nothing`, [url]);
   revalidatePath('/jobs');
+}
+
+export async function addJobPacket(fd: FormData) {
+  await requireAuth();
+  const company = String(fd.get('company') ?? '').trim();
+  const role = String(fd.get('role') ?? '').trim();
+  const location = String(fd.get('location') ?? '').trim();
+  const jd = String(fd.get('jd') ?? '').trim();
+  let url: URL;
+  try { url = new URL(String(fd.get('url') ?? '').trim()); } catch { throw new Error('Enter the job posting URL (https://...).'); }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
+      !company || company.length > 200 || !role || role.length > 200 ||
+      location.length > 200 || jd.length < 40 || jd.length > 40000) {
+    throw new Error('Enter a job title, company, web URL, and complete job description.');
+  }
+  const id = await tx('user', async (c) => {
+    const existing = await c.query('select id from jobs where apply_url = $1 order by date_found limit 1', [canonicalUrl(url.href)]);
+    const jobId = existing.rows[0]?.id ?? (await upsertJob(c, {
+      company, role, location: location || null, jd_text: jd, apply_url: url.href, source: 'manual',
+    })).id;
+    await c.query('update jobs set jd_text = $2 where id = $1', [jobId, jd]);
+    const { rows: [app] } = await c.query(
+      `insert into applications (job_id, status, packet_only, packet_requested)
+       values ($1, 'shortlisted', true, true)
+       on conflict (job_id) do update set packet_only = true, packet_requested = true, approved_at = null,
+         status = case when applications.submitted_at is null then 'shortlisted'::app_status else applications.status end
+       where applications.status <> 'submitting'
+       returning id`, [jobId]);
+    if (!app) throw new Error('This application is currently submitting.');
+    return app.id as string;
+  });
+  revalidatePath('/jobs');
+  redirect(`/review/${id}`);
 }
 
 export async function requestScan() {

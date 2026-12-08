@@ -91,6 +91,7 @@ export interface DryRunOutcome { result: RunResult; unfilledRequired: string[]; 
 /** Dry run: fill everything, screenshot, NEVER submit. */
 export async function dryRun(appId: string, deps: EngineDeps): Promise<DryRunOutcome> {
   const ctx = await loadContext(appId);
+  if (ctx.app.packet_only) throw new Error('Packet-only application: the form is never opened or filled');
   const adapter = (deps.adapterFor ?? defaultAdapterFor)(ctx.app.apply_url ?? '');
   if (!adapter) {
     await recordRun(appId, 'dry_run', ctx.app.packet_version, {}, 'error', `No adapter for ${ctx.app.ats}`);
@@ -148,7 +149,7 @@ async function submitState(c: import('pg').PoolClient, appId: string): Promise<S
     already_submitted_for_job: dup.n > 0 || !!a.submitted_at,
     submissions_paused: s.submissions_paused,
     submitted_last_24h: cnt.day, submitted_last_hour_same_domain: cnt.hour_domain, last_submission_at: cnt.last,
-    ats: a.ats,
+    ats: a.ats, packet_only: !!a.packet_only,
     limits: { max_per_day: maxDay, max_per_hour_per_domain: s.max_per_hour_per_domain, min_gap_seconds: s.min_gap_seconds },
     dry_fingerprint: d?.form_fingerprint ?? null,
   };

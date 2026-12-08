@@ -13,7 +13,7 @@ import { dryRun, submit } from './apply/engine.ts';
 import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
-import { onShortlisted } from './pipeline.ts';
+import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -56,18 +56,26 @@ export async function sweep() {
   lastSweepAt = Date.now();
   if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(!!scan); }
   // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
-  const { rows: todo } = await db().query(`select id from applications where status = 'shortlisted' order by updated_at limit 3`);
+  //    packet_only (Generate packet from a JD) → packet only; never opens or submits the form
+  const { rows: todo } = await db().query(
+    `select id, packet_only from applications
+      where (status = 'shortlisted' and not packet_only) or (packet_only and packet_requested) order by updated_at limit 3`);
   for (const r of todo) {
-    log('packet+dry-run', r.id);
-    try { await onShortlisted(r.id, { browser: await getBrowser(), model: packetModelFromEnv() }); }
-    catch (e: any) {
+    log(r.packet_only ? 'packet (manual application)' : 'packet+dry-run', r.id);
+    try {
+      const deps = { browser: await getBrowser(), model: packetModelFromEnv() };
+      if (r.packet_only) await buildPacket(r.id, [], deps);
+      else await onShortlisted(r.id, deps);
+    } catch (e: any) {
       log('packet failed', r.id, e?.message);
-      await tx('system', (c) => c.query(`update applications set status='needs_input', notes=concat_ws(E'\n', notes, $2::text) where id=$1`, [r.id, `Packet failed: ${e?.message}`]));
+      await tx('system', (c) => c.query(
+        `update applications set status = case when submitted_at is null then 'needs_input'::app_status else status end,
+           packet_requested = false, notes = concat_ws(E'\n', notes, $2::text) where id = $1`, [r.id, `Packet failed: ${e?.message}`]));
     }
   }
   // 1b) edited packets (status packet_drafted, idle > 1 min) → re-dry-run
   const { rows: edited } = await db().query(
-    `select id from applications where status = 'packet_drafted' and updated_at < now() - interval '1 minute' order by updated_at limit 3`);
+    `select id from applications where status = 'packet_drafted' and not packet_only and updated_at < now() - interval '1 minute' order by updated_at limit 3`);
   for (const r of edited) { log('re-dry-run', r.id); await dryRun(r.id, { browser: await getBrowser() }); }
   // 1c) URLs pasted into the app
   const { rows: urls } = await db().query(`select url from manual_queue where processed_at is null limit 5`);
@@ -77,7 +85,7 @@ export async function sweep() {
   }
   // 2) approved → submit, respecting the random 30–120 s gap
   if (Date.now() < nextSubmitAt) return;
-  const { rows: [next] } = await db().query(`select id from applications where status = 'approved' order by approved_at limit 1`);
+  const { rows: [next] } = await db().query(`select id from applications where status = 'approved' and not packet_only order by approved_at limit 1`);
   if (next) {
     log('submit', next.id);
     const r = await submit(next.id, { browser: await getBrowser() });

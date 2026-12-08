@@ -47,7 +47,9 @@ Then open **Profile**, replace the example with your real details, and save. Add
 
 CLI helpers: `npx tsx apps/worker/src/cli.ts add <job-url>` · `... watch greenhouse <board> "Company"`.
 
-### Deploy 24/7 for $0
+### Optional: deploy to Oracle Cloud
+
+Oracle requires an eligible credit or debit card for signup, even on Free Tier. If you have neither, use the private Tailscale setup below.
 
 Everything (database, web app, worker, browser) runs on one free VM with `docker compose`:
 
@@ -92,3 +94,53 @@ Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Gr
 - Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
 - noVNC remote login (only needed for Workday or opt-in connectors)
 - **Not planned:** logged-in LinkedIn / Handshake scraping (spec 14.4 session mode). Both sites' terms prohibit automated access and LinkedIn restricts accounts for it. Use their email alerts instead (Phase 2 alert-email ingest).
+
+## Generate a packet for a job you apply to manually
+
+Use **Jobs → Generate packet from a JD**, enter the posting details, and paste the
+description. The review page receives a draft PDF, Overleaf source, keyword audit,
+and outreach drafts once the worker runs. It never opens or submits the form for
+these jobs. Use **I applied myself** to record an external application.
+
+Keep confirmed facts and metrics in **Profile → experience / projects / skills**.
+The audit checks selected terms and shows which are in the resume, which are
+only in the profile, and which need verification. It is not an ATS score.
+If your portfolio serves the LaTeX resume compiler (see Profile → portfolio link),
+the PDF and the .tex both come from it and the audit checks that resume's text.
+Otherwise the PDF uses the built-in HTML renderer and the .tex is a separate,
+editable Overleaf export of the same content. A resume longer than one page gets a warning.
+
+## Private remote access without a payment card
+
+Use Tailscale Personal to reach the app from your phone or another computer.
+Your Windows laptop still runs the web app, worker, and database. Keep it
+powered on and awake when you need access. This setup uses a private network
+between your devices and requires no router port forwarding.
+
+1. Install [Tailscale for Windows](https://tailscale.com/download/windows) and
+   sign into a Personal account. Install Tailscale on the other device and
+   join the same tailnet.
+2. Start Internship Autopilot using the Windows setup above. If you have an
+   existing database, run `npm run db:migrate` from the repo root after
+   applying the patch, then restart the app and worker. Verify
+   `http://localhost:3000` works on the laptop first.
+3. From PowerShell on that laptop, run:
+
+   ```powershell
+   tailscale serve --bg localhost:3000
+   tailscale serve status
+   ```
+
+   If prompted, follow the Tailscale link to enable HTTPS and retry Serve.
+4. Open the HTTPS address printed by Serve on the second device while
+   connected to Tailscale. Sign in with your existing Autopilot app password.
+
+Use **Serve**, which keeps access inside your tailnet. Keep the app password
+enabled. To remove the reverse proxy, run `tailscale serve reset`.
+
+Tailscale Personal has no hosting charge. AI tailoring and outreach drafts
+still require your own Anthropic API key. Without one, job tracking and base
+resume rendering still work. If the laptop needs to be off while the app runs,
+use a separate always-on host.
+
+[Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)

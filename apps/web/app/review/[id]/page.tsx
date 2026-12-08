@@ -20,7 +20,7 @@ export default async function Review({ params }: { params: Promise<{ id: string 
   const { rows: [run] } = await db().query(`select * from fill_runs where application_id = $1 order by started_at desc limit 1`, [id]);
   const { rows: events } = await db().query(`select * from status_events where application_id = $1 order by at`, [id]);
   const { rows: [s] } = await db().query(`select submissions_paused from settings`);
-  const dryOk = a.status === 'dry_run_ok' && run?.mode === 'dry_run' && run?.result === 'ok' && run?.packet_version === p?.version;
+  const dryOk = !a.packet_only && a.status === 'dry_run_ok' && run?.mode === 'dry_run' && run?.result === 'ok' && run?.packet_version === p?.version;
   const answers = Object.entries((p?.answers ?? {}) as Record<string, string>);
   const needs: string[] = p?.needs_input ?? [];
 
@@ -55,18 +55,26 @@ export default async function Review({ params }: { params: Promise<{ id: string 
         </div>
       </div>
 
-      {!p ? <div className="card text-sm text-zinc-500">The packet is being generated. Refresh in a minute.</div> : (
+      {!p ? <div className="card text-sm text-zinc-500">{a.status === 'needs_input' ? 'Packet generation failed. See the details above.' : 'Your packet is queued. Refresh in a minute.'}</div> : (
       <form action={saveEdits.bind(null, id)} className="grid gap-4 lg:grid-cols-2">
         <section className="card space-y-2 lg:col-span-2">
           <h2 className="font-semibold">Why you fit</h2>
           <ul className="list-disc pl-5 text-sm">{String(p.fit_summary ?? '').split('\n').filter(Boolean).map((l) => <li key={l}>{l}</li>)}</ul>
+          {p.contacts?.keyword_audit?.length > 0 && <details className="text-sm">
+            <summary className="cursor-pointer">Keyword audit</summary>
+            <ul className="mt-1 list-disc pl-5">
+              {p.contacts.keyword_audit.map((x: { term: string; status: string }) => <li key={x.term}>{x.term}: {x.status}</li>)}
+            </ul>
+          </details>}
           {needs.length > 0 && (<div className="rounded bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200"><b>Needs your input:</b><ul className="list-disc pl-5">{needs.map((n) => <li key={n}>{n}</li>)}</ul></div>)}
         </section>
 
         <section className="card space-y-2">
-          <h2 className="font-semibold">Resume that will be uploaded</h2>
+          <h2 className="font-semibold">{a.packet_only ? 'Tailored resume' : 'Resume that will be uploaded'}</h2>
+          {p.resume_pdf_path && <a className="mr-3 text-sm underline" href={fileUrl(p.resume_pdf_path)} download="resume.pdf">Download PDF</a>}
+          {p.resume_tex_path && <a className="text-sm underline" href={fileUrl(p.resume_tex_path)} download="resume.tex">Download Overleaf source</a>}
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
-          {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice} · <a className="underline" href={fileUrl(p.resume_pdf_path.replace(/\.pdf$/, '.tex'))} download>Download .tex</a></p>)}
+          {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice}</p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>
             <ul className="mt-2 space-y-2">{p.tailored_bullets.map((b: any, i: number) => (<li key={i}><div className="text-red-700 line-through">{b.original}</div><div className="text-emerald-700">{b.tailored}</div></li>))}</ul></details>)}
         </section>

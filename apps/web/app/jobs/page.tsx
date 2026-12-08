@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth';
-import { addManualUrl, triage } from '@/lib/actions';
+import { addJobPacket, addManualUrl, triage } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { ago, compDot, TIER_BADGE } from '@/lib/format';
 
@@ -84,6 +84,17 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {['untriaged', 'shortlisted', 'skipped', 'all'].map((v) => <Link key={v} href={link({ view: v, page: null })} className={chip(view === v)}>{v}</Link>)}
         <span className="text-zinc-500">· {cnt.n} jobs{needsSponsor ? ' · hiding "no sponsorship" roles' : ''}</span>
+        <details className="ml-auto">
+          <summary className="btn cursor-pointer">Generate packet from a JD</summary>
+          <form action={addJobPacket} className="grid gap-2 p-2">
+            <input className="input" name="company" placeholder="Company" required maxLength={200} />
+            <input className="input" name="role" placeholder="Job title" required maxLength={200} />
+            <input className="input" name="location" placeholder="Location (optional)" maxLength={200} />
+            <input className="input" name="url" type="url" placeholder="Job posting URL" required />
+            <textarea className="input" name="jd" placeholder="Paste the job description" rows={8} required minLength={40} maxLength={40000} />
+            <button className="btn">Generate for manual application</button>
+          </form>
+        </details>
         <form action={addManualUrl} className="ml-auto flex gap-2"><input name="url" className="input w-64" placeholder="Paste a job URL to add it" /><button className="btn">Add</button></form>
       </div>
 

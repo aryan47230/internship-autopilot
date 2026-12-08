@@ -71,6 +71,7 @@ export function contactSearchUrls(company: string, school?: string): Record<stri
   return {
     recruiters: li(`${company} university recruiter`),
     alumni: li(`${company} ${school ?? ''}`.trim()),
+    managers: li(`${company} ("quality assurance manager" OR "quality engineering manager" OR "test engineering manager")`),
     engineers: li(`${company} software engineer`),
     xray: `https://www.google.com/search?q=${encodeURIComponent(`site:linkedin.com/in "${company}" "university recruiter"`)}`,
   };

@@ -24,6 +24,7 @@ describe('safety rules 4.3', () => {
     ['rate_domain', { submitted_last_hour_same_domain: 3 }],
     ['rate_gap', { last_submission_at: new Date('2026-12-07T10:04:50Z') }],
     ['unsupported_ats', { ats: 'workday' }],
+    ['manual_only', { packet_only: true }],
   ] as const)('blocks: %s', (code, patch) => {
     expect(checkCanSubmit({ ...base, ...(patch as any) }, now)?.code).toBe(code);
   });
