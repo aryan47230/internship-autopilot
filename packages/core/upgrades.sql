@@ -24,3 +24,9 @@ on conflict do nothing;
 alter table applications add column if not exists packet_only boolean not null default false;
 alter table applications add column if not exists packet_requested boolean not null default false;
 alter table packets add column if not exists resume_tex_path text;
+-- Google Sheets mirror (Apps Script web app you deploy from Settings; no Google Cloud setup).
+alter table settings add column if not exists sheets_webhook_url text;
+alter table settings add column if not exists sheets_secret text not null default encode(gen_random_bytes(16), 'hex');
+alter table settings add column if not exists sheets_url text;
+alter table settings add column if not exists sheets_synced_at timestamptz;
+alter table settings add column if not exists sheets_error text;

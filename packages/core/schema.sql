@@ -242,3 +242,8 @@ alter table jobs add column profile_fit int;
 alter table applications add column packet_only boolean not null default false;
 alter table applications add column packet_requested boolean not null default false;
 alter table packets add column resume_tex_path text;
+alter table settings add column sheets_webhook_url text;
+alter table settings add column sheets_secret text not null default encode(gen_random_bytes(16), 'hex');
+alter table settings add column sheets_url text;
+alter table settings add column sheets_synced_at timestamptz;
+alter table settings add column sheets_error text;

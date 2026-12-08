@@ -77,6 +77,10 @@ Double-click **`Install Internship Autopilot.cmd`** in the repo folder once. The
 
 The laptop must be on and awake for the link to work. Logs are in `storage\logs\`. To remove it, run `scripts\windows\install.ps1 -Uninstall`.
 
+## Google Sheets tracker (optional)
+
+Go to **Settings → Google Sheets tracker** and follow the four steps. It's all in the browser and takes about 2 minutes. You paste a small script into script.google.com, deploy it as a web app, and paste its URL back into Settings. The app then creates an **Internship Autopilot** spreadsheet in your Google Drive. Every application is listed there, using the spec's columns from App ID to Notes. The sheet updates within a minute of any change and at least every 15 minutes, and it includes jobs from **Generate packet from a JD**. Job URLs you paste into the sheet's **Manual Add** tab are imported on the next sync. Sync is one-way, from the app to the sheet, so edits to the Applications tab get overwritten.
+
 ## Tests
 
 ```bash
