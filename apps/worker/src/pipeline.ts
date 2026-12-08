@@ -7,15 +7,16 @@ import type { Browser } from 'playwright';
 import { db, tx, type Profile } from '@autopilot/core';
 import { dryRun, type EngineDeps } from './apply/engine.ts';
 import { generatePacket, type PacketModel } from './packet/generate.ts';
-import { buildLatexResume, loadCompiler } from './packet/latex-resume.ts';
+import { buildLatexResume, loadCompiler, pageCount } from './packet/latex-resume.ts';
 import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
+import { keywordAudit, packetResume } from './packet/resume-source.ts';
 import { putFile } from './storage.ts';
 
 export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser }
 
 export async function buildPacket(appId: string, questions: string[], deps: PipelineDeps): Promise<number> {
   const { rows: [a] } = await db().query(
-    `select a.id, j.company, j.role, j.location, j.ats, j.jd_text, j.apply_url, j.id as job_id
+    `select a.id, j.company, j.role, j.location, j.ats, j.jd_text, j.apply_url, a.packet_only, j.id as job_id
        from applications a join jobs j on j.id = a.job_id where a.id = $1`, [appId]);
   const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
   if (!prof) throw new Error('Save your profile first (Profile screen)');
@@ -30,18 +31,27 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
 
   const { rows: [{ v }] } = await db().query(`select coalesce(max(version),0)+1 as v from packets where application_id=$1`, [appId]);
   // Your portfolio's LaTeX resume compiler if it has one, else the plain HTML resume.
-  let resumePath: string;
+  // Both paths also save an Overleaf-ready .tex next to the PDF.
+  let resumePath: string, resumeTexPath: string, pdf: Buffer, resumeText: string | undefined;
   let resumeNote: string | null = null;
+  const extraTerms: string[] = [];
   const compiler = await loadCompiler(profile.links?.portfolio);
   if (compiler) {
     const r = await buildLatexResume(compiler, a);
-    await putFile(`resumes/${appId}/v${v}.tex`, r.tex);
-    resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, r.pdf);
+    pdf = r.pdf;
+    resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, r.tex);
+    resumeText = r.tex;
+    extraTerms.push(...r.matched);
     resumeNote = `LaTeX resume (${r.role} base, ${r.units} sections/lines) matched: ${r.matched.slice(0, 12).join(', ') || 'no keywords'}`;
     p.tailored_bullets = []; // the compiler only uses lines you wrote; no AI rewrites
   } else {
-    resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets)));
+    pdf = await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets));
+    resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, packetResume(profile, p.tailored_bullets));
   }
+  resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, pdf);
+  const audit = keywordAudit(a.jd_text ?? '', profile, p.tailored_bullets, { resumeText, extraTerms });
+  const pages = await pageCount(pdf).catch(() => 1);
+  if (pages > 1) p.warnings.push(`Resume PDF has ${pages} pages. Shorten the profile bullets and regenerate before sending.`);
   let coverPath: string | null = null;
   if (p.cover_letter) {
     const html = `<!doctype html><html><body style="font:11pt/1.45 Helvetica,Arial,sans-serif;margin:0.8in;white-space:pre-wrap">${p.cover_letter.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</body></html>`;
@@ -51,12 +61,14 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   await tx('system', async (c) => {
     await c.query(
       `insert into packets (application_id, version, fit_summary, tailored_bullets, cover_letter, answers, field_values,
-         needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+         needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [appId, v, p.fit_summary.join('\n'), JSON.stringify(p.tailored_bullets), p.cover_letter, p.answers, p.field_values,
-       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, p.contacts, resumeNote ?? p.resume_choice]);
+       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, { ...p.contacts, keyword_audit: audit }, resumeNote ?? p.resume_choice, resumeTexPath]);
     await c.query(`update jobs set fit_score=$2 where id=$1`, [a.job_id, p.fit_score]);
-    await c.query(`update applications set status='packet_drafted', packet_edited_at=now() where id=$1`, [appId]);
+    // A manual-application packet goes straight to review; nothing is filled or submitted for it.
+    await c.query(`update applications set status = case when submitted_at is null then $2::app_status else status end,
+      packet_requested = false, packet_edited_at = now() where id = $1`, [appId, a.packet_only ? 'ready_for_review' : 'packet_drafted']);
   });
   return v;
 }

@@ -20,3 +20,7 @@ insert into watch_boards (ats, board, company, added_by) values
   ('lever','palantir','Palantir','curated'), ('lever','shieldai','Shield AI','curated'),
   ('ashby','openai','OpenAI','curated')
 on conflict do nothing;
+-- "Generate packet from a JD": packets for jobs you apply to yourself (never filled or submitted).
+alter table applications add column if not exists packet_only boolean not null default false;
+alter table applications add column if not exists packet_requested boolean not null default false;
+alter table packets add column if not exists resume_tex_path text;

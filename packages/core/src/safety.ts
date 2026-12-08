@@ -18,6 +18,8 @@ export interface SubmitState {
   submitted_last_hour_same_domain: number;      // rule 6
   last_submission_at: Date | null;              // rule 6 gaps
   ats: string;
+  /** Created with "Generate packet from a JD": you apply yourself, the app never submits. */
+  packet_only?: boolean;
   limits: { max_per_day: number; max_per_hour_per_domain: number; min_gap_seconds: number };
 }
 
@@ -30,6 +32,7 @@ export class SafetyError extends Error {
 export const SUBMIT_ATS = new Set(['greenhouse', 'lever', 'ashby']);
 
 export function checkCanSubmit(s: SubmitState, now = new Date()): SafetyError | null {
+  if (s.packet_only) return new SafetyError('manual_only', 'This packet is for a job you apply to yourself; it is never submitted');
   if (s.submissions_paused) return new SafetyError('paused', 'Submissions are paused (kill switch)', true);
   if (!SUBMIT_ATS.has(s.ats)) return new SafetyError('unsupported_ats', `Auto-submit is not supported for ${s.ats}`);
   if (s.status !== 'approved') return new SafetyError('not_approved', `Status is ${s.status}, not approved`);

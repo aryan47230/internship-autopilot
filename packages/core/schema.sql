@@ -239,3 +239,6 @@ create table manual_queue (url text primary key, added_at timestamptz default no
 alter table settings add column scan_requested_at timestamptz;
 
 alter table jobs add column profile_fit int;
+alter table applications add column packet_only boolean not null default false;
+alter table applications add column packet_requested boolean not null default false;
+alter table packets add column resume_tex_path text;
