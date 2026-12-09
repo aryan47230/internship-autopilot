@@ -48,6 +48,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
       <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app makes a copy, moves your most relevant bullets
         to the top, trims to one page and compiles the PDF. It only uses lines you wrote and never changes your Overleaf projects.</>} />
 
+      {typeof sp.error === 'string' && <div role="alert" className="panel border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{sp.error}</div>}
       {sp.need === 'template' && <div className="panel border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
         Add a resume from Overleaf below first, then press <b>Tailor resume</b> on the job again.</div>}
 
