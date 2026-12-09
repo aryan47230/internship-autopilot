@@ -3,15 +3,15 @@ import { requireAuth } from '@/lib/auth';
 import { addJobPacket, addManualUrl, triage } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { ago, compDot, TIER_BADGE } from '@/lib/format';
+import { BEST_MATCH_SQL, SORT_WEIGHTS_LATERAL } from '@autopilot/core/quality';
+import { FitDetails } from './fit';
 
 type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const many = (v: string | string[] | undefined) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 
 const SORTS: Record<string, string> = {
-  best: `(w.fit * coalesce(j.fit_score, j.profile_fit, 50) + w.quality * j.quality_score
-          + w.freshness * greatest(0, 100 - extract(epoch from now() - j.first_seen_anywhere) / 86400 * 100 / 30)
-          + w.competition * (100 - coalesce(j.competition_score, 50))) desc`,
+  best: `${BEST_MATCH_SQL} desc`,
   recent: 'j.first_seen_anywhere desc',
   source: 'j.source_tier asc, j.quality_score desc',
   fit: 'coalesce(j.fit_score, j.profile_fit) desc nulls last',
@@ -30,27 +30,27 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
   const page = Math.max(1, Number(one(sp.page) ?? 1));
   const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
   const needsSponsor = !!(prof?.data?.work_authorization?.needs_sponsorship_now || prof?.data?.work_authorization?.needs_sponsorship_future);
-  const notCitizen = prof?.data?.work_authorization?.citizen === false;
+  // Settings → Job search decides whether "no sponsorship" roles are hidden (filter_reason) or kept with a 🛂 flag.
+  // ?sponsor=hide hides the flagged ones on this page only.
+  const hideNoSponsor = one(sp.sponsor) === 'hide';
 
   const where: string[] = ['j.source_tier = any($1)'];
   const params: unknown[] = [tiers];
   const p = (v: unknown) => { params.push(v); return `$${params.length}`; };
   if (one(sp.closed) !== '1') where.push('not j.is_closed');
-  if (one(sp.hidden) !== '1') where.push('j.hidden_reason is null');
+  if (one(sp.hidden) !== '1') where.push('j.hidden_reason is null and j.filter_reason is null');
   if (one(sp.direct) === '1') where.push('j.is_direct_link');
   if (posted !== 'any') where.push(`j.first_seen_anywhere > now() - (${p(Number(posted))} || ' days')::interval`);
   if (q) where.push(`(j.company ilike ${p(`%${q}%`)} or j.role ilike $${params.length} or j.location ilike $${params.length})`);
   if (one(sp.ats)) where.push(`j.ats = ${p(one(sp.ats))}`);
-  if (needsSponsor) where.push('not j.no_sponsorship');
-  if (notCitizen) where.push('not j.citizenship_required');
+  if (hideNoSponsor) where.push(`not ('🛂 no sponsorship' = any(coalesce(j.flags, '{}')))`);
+  if (one(sp.term)) where.push(`${p(one(sp.term))} = any(j.terms)`);
   if (view === 'untriaged') where.push(`(a.id is null or a.status = 'new')`);
   else if (view === 'shortlisted') where.push(`a.status not in ('new','skipped')`);
   else if (view === 'skipped') where.push(`a.status = 'skipped'`);
 
   const sql = `select j.*, a.id as app_id, a.status as app_status, a.priority
-     from jobs j left join applications a on a.job_id = j.id,
-     lateral (select (sort_weights->>'fit')::float as fit, (sort_weights->>'quality')::float as quality,
-                     (sort_weights->>'freshness')::float as freshness, (sort_weights->>'competition')::float as competition from settings) w
+     from jobs j left join applications a on a.job_id = j.id, ${SORT_WEIGHTS_LATERAL}
      where ${where.join(' and ')} order by ${SORTS[sort]} limit 50 offset ${(page - 1) * 50}`;
   const { rows: jobs } = await db().query(sql, params);
   const { rows: [cnt] } = await db().query(`select count(*)::int as n from jobs j left join applications a on a.job_id = j.id where ${where.join(' and ')}`, params);
@@ -76,14 +76,17 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
           {[1, 2, 3, 4].map((t) => (<label key={t} className="flex items-center gap-1"><input type="checkbox" name="tier" value={t} defaultChecked={tiers.includes(t)} />{TIER_BADGE[t].label}</label>))}</fieldset>
         <label className="flex items-center gap-1"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct link only</label>
         <label className="flex items-center gap-1"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Show closed</label>
-        <label className="flex items-center gap-1" title="Roles outside ECE/CS (marketing, HR, business development, ...)"><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Show non-ECE/CS</label>
+        <label>Term<select name="term" defaultValue={one(sp.term) ?? ''} className="input"><option value="">Any wanted</option><option>Summer 2027</option><option>Fall 2027</option><option>Spring 2027</option></select></label>
+        <label className="flex items-center gap-1" title="Roles your search settings hide: outside ECE/CS/DS, wrong term, Master's/PhD only, ..."><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Show filtered out</label>
+        {needsSponsor && <label className="flex items-center gap-1" title="Roles that say they won't sponsor a visa. Your profile says you need sponsorship now or later."><input type="checkbox" name="sponsor" value="hide" defaultChecked={hideNoSponsor} />Hide 🛂 no-sponsorship</label>}
         <input type="hidden" name="view" value={view} />
         <button className="btn">Apply filters</button>
       </form>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {['untriaged', 'shortlisted', 'skipped', 'all'].map((v) => <Link key={v} href={link({ view: v, page: null })} className={chip(view === v)}>{v}</Link>)}
-        <span className="text-zinc-500">· {cnt.n} jobs{needsSponsor ? ' · hiding "no sponsorship" roles' : ''}</span>
+        <span className="text-zinc-500">· {cnt.n} jobs{needsSponsor ? (hideNoSponsor ? ' · hiding 🛂 no-sponsorship roles' : ' · 🛂 no-sponsorship roles shown and flagged') : ''}</span>
+        <Link href="/picks" className="badge border border-emerald-600 text-emerald-800">★ Today's picks</Link>
         <details className="ml-auto">
           <summary className="btn cursor-pointer">Generate packet from a JD</summary>
           <form action={addJobPacket} className="grid gap-2 p-2">
@@ -109,14 +112,19 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
                 {(j.fit_score ?? j.profile_fit) != null && <span className="badge bg-zinc-100 dark:bg-zinc-800" title={j.fit_score != null ? 'AI fit score' : 'Match with your portfolio and resume'}>fit {j.fit_score ?? j.profile_fit}</span>}
                 {j.priority === 'high' && <span className="badge bg-rose-100 text-rose-800">★ priority</span>}
                 {j.is_closed && <span className="badge bg-zinc-200 text-zinc-600">🔒 closed</span>}
-                {j.no_sponsorship && <span title="No sponsorship">🛂</span>}{j.citizenship_required && <span title="US citizenship required">🇺🇸</span>}
+                {(j.flags ?? []).map((f: string) => <span key={f} className={`badge ${f.startsWith('🛂') || f.startsWith('🇺🇸') ? 'bg-amber-100 text-amber-900' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800'}`}
+                  title={f.startsWith('🛂') ? 'The posting says it will not sponsor a visa. Check whether that covers only now or also after graduation.' : undefined}>{f}</span>)}
+                {!(j.flags ?? []).length && j.no_sponsorship && <span title="No sponsorship">🛂</span>}{!(j.flags ?? []).length && j.citizenship_required && <span title="US citizenship required">🇺🇸</span>}
+                {(j.terms ?? []).length > 0 && <span className="text-xs text-zinc-500">{j.terms.join(' / ')}</span>}
               </div>
               <div className="text-sm">{j.role}</div>
               <div className="text-xs text-zinc-500">
                 {j.location ?? '—'} · {j.pay ?? 'pay not listed'} · first seen {ago(j.first_seen_anywhere)} · {j.ats} · q{j.quality_score}
                 {j.all_sources?.length > 1 && <> · seen on {j.all_sources.join(', ')}</>}
                 {j.hidden_reason && <span className="text-red-600"> · {j.hidden_reason}</span>}
+                {j.filter_reason && <span className="text-red-600"> · filtered: {j.filter_reason}</span>}
               </div>
+              {j.fit_breakdown && <FitDetails fit={j.fit_breakdown} />}
             </div>
             <div className="flex items-center gap-2">
               {j.apply_url && <a className="btn" href={j.apply_url} target="_blank" rel="noreferrer noopener">Open ↗</a>}

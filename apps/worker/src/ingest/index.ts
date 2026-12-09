@@ -1,6 +1,7 @@
-import { boardFromUrl, closeMissing, db, detectAts, tx, upsertJob, type JobInput } from '@autopilot/core';
+import { boardFromUrl, closeMissing, db, detectAts, prefsFrom, tx, upsertJob, type JobInput } from '@autopilot/core';
 import { fetchBoard, htmlToText, isTargetRole, parseAshby, parseGreenhouse, parseLever, type BoardAts } from './ats-boards.ts';
 import { parseVanshReadme, resolveShortLink, VANSH_SOURCES } from './github-readme.ts';
+import { parseSimplify, SIMPLIFY_SOURCE, type SimplifyListing } from './simplify.ts';
 
 export interface IngestStats { source: string; rows_seen: number; jobs_new: number; jobs_closed: number; error?: string }
 
@@ -59,6 +60,34 @@ export async function ingestGithub(opts: { fetchImpl?: typeof fetch; resolve?: b
     }));
   }
   return out;
+}
+
+/**
+ * SimplifyJobs' JSON list, only the terms in your search settings. The file is ~13 MB, so it is
+ * downloaded only when GitHub says it changed (ETag).
+ */
+export async function ingestSimplify(opts: { fetchImpl?: typeof fetch; terms?: string[] } = {}): Promise<IngestStats> {
+  const f = opts.fetchImpl ?? fetch;
+  const src = SIMPLIFY_SOURCE;
+  const { rows: [s] } = await db().query(`select search_prefs from settings`);
+  const terms = opts.terms ?? prefsFrom(s?.search_prefs).terms;
+  const { rows: [meta] } = await db().query(`select etag from sources where id = $1`, [src.source]);
+  // A new term list must re-read the file even if it didn't change.
+  const tag = (etag: string | null) => (etag ? `${etag}|${terms.join(',')}` : null);
+  return logRun(src.source, async () => {
+    const started = new Date();
+    const [prevEtag, prevTerms] = String(meta?.etag ?? '').split('|');
+    const headers: Record<string, string> = prevEtag && prevTerms === terms.join(',') ? { 'if-none-match': prevEtag } : {};
+    const res = await f(src.url, { headers, signal: AbortSignal.timeout(120_000) });
+    if (res.status === 304) return { source: src.source, rows_seen: 0, jobs_new: 0, jobs_closed: 0 }; // unchanged
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${src.url}`);
+    const rows = parseSimplify(await res.json() as SimplifyListing[], { terms });
+    if (rows.length === 0) throw new Error('SimplifyJobs list returned 0 rows for your terms: format may have changed');
+    const st = await upsertAll(rows);
+    const closedMissing = rows.length > 50 ? await closeMissing(db(), src.source, started) : 0;
+    await db().query(`update sources set etag = $2 where id = $1`, [src.source, tag(res.headers.get('etag'))]);
+    return { source: src.source, rows_seen: rows.length, jobs_new: st.jobs_new, jobs_closed: st.jobs_closed + closedMissing };
+  });
 }
 
 /** Every enabled watch_boards row (manual + auto-discovered). */

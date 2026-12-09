@@ -30,6 +30,7 @@ export async function triage(jobId: string, action: 'shortlist' | 'skip' | 'prio
                                         priority = coalesce(excluded.priority, applications.priority)`,
     [jobId, status, action === 'priority' ? 'high' : null]));
   revalidatePath('/jobs');
+  revalidatePath('/picks');
 }
 
 /** Approve & Apply. The worker re-checks every safety rule before it clicks Submit. */
@@ -165,6 +166,48 @@ export async function addJobPacket(fd: FormData) {
   });
   revalidatePath('/jobs');
   redirect(`/review/${id}`);
+}
+
+/** "Run picks now" on the Picks page: the worker rescores and picks on its next sweep (within a minute). */
+export async function requestPicks() {
+  await requireAuth();
+  await db().query(`update settings set picks_requested_at = now()`);
+  revalidatePath('/picks');
+}
+
+const clampNum = (v: FormDataEntryValue | null, lo: number, hi: number, d: number) => {
+  const n = Number(v);
+  return v != null && String(v).trim() !== '' && Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d;
+};
+
+/** Settings → Job search, Ranking and Daily picks. The worker rescores every job with the new settings right away. */
+export async function saveSearch(fd: FormData) {
+  await requireAuth();
+  const terms = fd.getAll('terms').map(String).filter((t) => /^(Spring|Summer|Fall|Winter) 20\d\d$/.test(t));
+  const extra = String(fd.get('extra_terms') ?? '').split(',').map((t) => t.trim()).filter((t) => /^(Spring|Summer|Fall|Winter) 20\d\d$/.test(t));
+  const fields = fd.getAll('fields').map(String).filter((f) => ['cs', 'ece', 'ds'].includes(f));
+  const prefs = {
+    terms: [...new Set([...terms, ...extra])],
+    keep_unknown_term: fd.get('keep_unknown_term') === 'on',
+    fields,
+    exclude_grad_only: fd.get('exclude_grad_only') === 'on',
+    no_sponsorship: fd.get('no_sponsorship') === 'hide' ? 'hide' : 'flag',
+    citizenship_only: fd.get('citizenship_only') === 'hide' ? 'hide' : 'flag',
+  };
+  const fit: Record<string, number> = {};
+  for (const k of ['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics', 'red_flags']) fit[k] = clampNum(fd.get(`fit_${k}`), 0, 100, 0);
+  const sort: Record<string, number> = {};
+  for (const k of ['fit', 'quality', 'freshness', 'competition']) sort[k] = clampNum(fd.get(`sort_${k}`), 0, 100, 0) / 100;
+  const tz = String(fd.get('picks_tz') ?? 'America/Chicago').trim();
+  let validTz = 'America/Chicago';
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); validTz = tz; } catch { /* keep default */ }
+  await db().query(
+    `update settings set search_prefs = $1, fit_weights = $2, sort_weights = $3, picks_enabled = $4, picks_hour = $5, picks_tz = $6,
+            picks_count = $7, picks_email = $8, rank_requested_at = now()`,
+    [prefs, fit, sort, fd.get('picks_enabled') === 'on', clampNum(fd.get('picks_hour'), 0, 23, 8), validTz,
+     clampNum(fd.get('picks_count'), 1, 25, 10), fd.get('picks_email') === 'on']);
+  revalidatePath('/settings');
+  revalidatePath('/jobs');
 }
 
 export async function requestScan() {

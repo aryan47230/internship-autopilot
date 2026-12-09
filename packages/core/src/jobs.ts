@@ -32,13 +32,14 @@ export async function upsertJob(c: pg.PoolClient | pg.Pool, j: JobInput, now = n
       `insert into jobs (company, role, location, season, apply_url, ats, jd_text, pay, source, all_sources,
          source_tier, quality_score, is_direct_link, date_posted, first_seen_anywhere, competition_score,
          is_closed, dedupe_key, board_ref, no_sponsorship, citizenship_required, last_seen, hidden_reason,
-         source_last_seen, external_ids)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$15,$22,$23,$24)
+         source_last_seen, external_ids, terms, degrees, category)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$15,$22,$23,$24,$25,$26,$27)
        returning id`,
       [j.company, j.role, j.location ?? null, j.season ?? null, applyUrl, detectAts(applyUrl), j.jd_text ?? null,
        j.pay ?? null, j.source, sources, q.tier, q.score, q.isDirect, j.date_posted ?? null, firstSeen, comp,
        j.is_closed ?? false, key, boardRef(applyUrl), j.no_sponsorship ?? false, j.citizenship_required ?? false,
-       q.hiddenReason, { [j.source]: now.toISOString() }, j.external_id ? { [j.source]: j.external_id } : {}],
+       q.hiddenReason, { [j.source]: now.toISOString() }, j.external_id ? { [j.source]: j.external_id } : {},
+       j.terms?.length ? j.terms : null, j.degrees?.length ? j.degrees : null, j.category ?? null],
     );
     await discoverBoard(c, applyUrl, j.company);
     return { id: row.id, isNew: true, reopened: false, closedNow: !!j.is_closed };
@@ -72,12 +73,15 @@ export async function upsertJob(c: pg.PoolClient | pg.Pool, j: JobInput, now = n
        board_ref=coalesce(board_ref,$14), no_sponsorship = no_sponsorship or $15,
        citizenship_required = citizenship_required or $16, last_seen=$17, hidden_reason=coalesce($18, hidden_reason),
        source_last_seen = source_last_seen || $19::jsonb,
-       external_ids = external_ids || $20::jsonb
+       external_ids = external_ids || $20::jsonb,
+       terms = coalesce($21, terms), degrees = coalesce($22, degrees), category = coalesce(category, $23),
+       season = coalesce(season, $24)
      where id=$1`,
     [existing.id, best.url, detectAts(best.url), merged.jd_text, merged.pay, best.source, sources, q.tier, q.score,
      q.isDirect, merged.date_posted, comp, isClosed, boardRef(best.url), j.no_sponsorship ?? false,
      j.citizenship_required ?? false, now, q.hiddenReason, { [j.source]: now.toISOString() },
-     j.external_id ? { [j.source]: j.external_id } : {}],
+     j.external_id ? { [j.source]: j.external_id } : {},
+     j.terms?.length ? j.terms : null, j.degrees?.length ? j.degrees : null, j.category ?? null, j.season ?? null],
   );
   await discoverBoard(c, applyUrl, j.company);
   return { id: existing.id, isNew: false, reopened: existing.is_closed && !isClosed, closedNow: !existing.is_closed && isClosed };

@@ -1,7 +1,8 @@
 /** One-off commands: `npm run ingest`, `tsx apps/worker/src/cli.ts add <url>`, `... watch greenhouse stripe`. */
 import { closeDb, db } from '@autopilot/core';
-import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
+import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
 import { rescoreJobs } from './rank.ts';
+import { runDailyPicks } from './picks/run.ts';
 import { syncSheet } from './sheets/mirror.ts';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { Profile } from '@autopilot/core';
@@ -20,9 +21,11 @@ const [cmd, ...args] = process.argv.slice(2);
 try {
   if (cmd === 'ingest') {
     console.log(await ingestGithub());
+    console.log(await ingestSimplify());
     console.log(await ingestBoards());
     console.log(await rescoreJobs());
   } else if (cmd === 'rank') console.log(await rescoreJobs());
+  else if (cmd === 'picks') { console.log(await rescoreJobs()); console.log(await runDailyPicks()); }
   else if (cmd === 'sheets') console.log(await syncSheet()); else if (cmd === 'ingest-github') console.log(await ingestGithub());
   else if (cmd === 'add' && args[0]) console.log(await manualAdd(args[0]));
   else if (cmd === 'watch' && args[1]) {
@@ -55,7 +58,7 @@ try {
     await writeFile(out, r.pdf); await writeFile(out.replace(/\.pdf$/, '') + '.tex', r.tex);
     console.log({ out, fontSize: r.fontSize, fill: Math.round(r.fill * 100) + '%', dropped: r.dropped, warnings: r.warnings });
   } else {
-    console.log('usage: cli.ts ingest | rank | sheets | ingest-github | add <url> | watch <greenhouse|lever|ashby> <board> [Company]\n'
+    console.log('usage: cli.ts ingest | rank | picks | sheets | ingest-github | add <url> | watch <greenhouse|lever|ashby> <board> [Company]\n'
       + '       contacts "<Company>" [domain] [role] | drafts | import github <user>|portfolio <url>|linkedin <export.zip> | resume "<Role>" [jd.txt] [out.pdf] [Company]');
   }
 } finally {

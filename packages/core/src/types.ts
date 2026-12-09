@@ -24,6 +24,12 @@ export interface JobInput {
   citizenship_required?: boolean;
   /** Source-specific identity so re-ingests match even if the URL changes. */
   external_id?: string;
+  /** Terms the source says the role is for, e.g. ["Summer 2027"]. */
+  terms?: string[] | null;
+  /** Degree levels the source says are eligible, e.g. ["Bachelor's", "Master's"]. */
+  degrees?: string[] | null;
+  /** The source's own category, e.g. "AI/ML/Data". */
+  category?: string | null;
 }
 
 export interface JobRow extends JobInput {

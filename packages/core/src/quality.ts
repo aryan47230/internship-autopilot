@@ -5,6 +5,7 @@ import type { JobInput, Tier } from './types.ts';
 export const SOURCE_TIERS: Record<string, Tier> = {
   'github-vanshb03': 1,
   'github-vanshb03-offseason': 1,
+  'github-simplify': 1,
   'greenhouse-api': 1,
   'lever-api': 1,
   'ashby-api': 1,
@@ -21,7 +22,7 @@ export const SOURCE_TIERS: Record<string, Tier> = {
   builtin: 3,
 };
 
-export const CURATED_SOURCES = new Set(['github-vanshb03', 'github-vanshb03-offseason']);
+export const CURATED_SOURCES = new Set(['github-vanshb03', 'github-vanshb03-offseason', 'github-simplify']);
 
 const AGENCY = /\b(on behalf of (our|a) client|our client is|staffing|recruiting agency|talent solutions|contract-to-hire via)\b/i;
 const SCAM = [
@@ -141,4 +142,21 @@ export function bestMatch(
 export function competitionLabel(score: number | null): 'low' | 'medium' | 'high' | 'unknown' {
   if (score == null) return 'unknown';
   return score < 40 ? 'low' : score < 65 ? 'medium' : 'high';
+}
+
+/**
+ * The same Best match formula in SQL, for queries that sort many jobs at once (Jobs page, daily picks).
+ * Needs `j` = jobs and `w` = (fit, quality, freshness, competition) weights from settings.sort_weights.
+ */
+export const BEST_MATCH_SQL = `(w.fit * coalesce(j.fit_score, j.profile_fit, 50) + w.quality * j.quality_score
+  + w.freshness * greatest(0, 100 - extract(epoch from now() - j.first_seen_anywhere) / 86400 * 100 / 30)
+  + w.competition * (100 - coalesce(j.competition_score, 50)))`;
+export const SORT_WEIGHTS_LATERAL = `lateral (select coalesce((sort_weights->>'fit')::float, 0.35) as fit, coalesce((sort_weights->>'quality')::float, 0.25) as quality,
+  coalesce((sort_weights->>'freshness')::float, 0.2) as freshness, coalesce((sort_weights->>'competition')::float, 0.2) as competition from settings) w`;
+
+export function sortWeightsFrom(raw: unknown): SortWeights {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out = { ...DEFAULT_WEIGHTS };
+  for (const k of Object.keys(out) as (keyof SortWeights)[]) { const v = Number(r[k]); if (r[k] != null && Number.isFinite(v) && v >= 0) out[k] = v; }
+  return out;
 }
