@@ -165,6 +165,7 @@ export async function addJobPacket(fd: FormData) {
     return app.id as string;
   });
   revalidatePath('/jobs');
+  revalidatePath('/resume');
   redirect(`/review/${id}`);
 }
 
