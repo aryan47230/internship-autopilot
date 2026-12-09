@@ -45,8 +45,9 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
   return (
     <div className="space-y-8">
       {pending && <meta httpEquiv="refresh" content="8" />}
-      <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app makes a copy, moves your most relevant bullets
-        to the top, trims to one page and compiles the PDF. It only uses lines you wrote and never changes your Overleaf projects.</>} />
+      <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app picks the one that matches best and makes a copy.
+        With an API key, Claude chooses and rewrites your experiences for the role. It uses only facts from your own resumes and profile,
+        fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.</>} />
 
       {typeof sp.error === 'string' && <div role="alert" className="panel border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{sp.error}</div>}
       {sp.need === 'template' && <div className="panel border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
@@ -58,7 +59,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
             <CompanyAvatar name={b.company} size="h-9 w-9 text-xs" />
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium">{b.role}</div>
-              <div className="text-xs text-zinc-500">{b.company} · from “{b.template_name ?? 'removed template'}”</div>
+              <div className="text-xs text-zinc-500">{b.company} · {b.template_name ? <>from “{b.template_name}”{b.auto_template && ' (best match)'}</> : b.status === 'queued' && b.auto_template ? 'picking the best-matching resume…' : 'removed template'}</div>
             </div>
             {b.status === 'done' && <div className="flex flex-wrap gap-1.5">
               <a className="btn-primary" href={fileUrl(b.pdf_path)} download={`${b.company} resume.pdf`}>Download PDF</a>
@@ -70,12 +71,15 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
           {b.status === 'failed' && <p className="whitespace-pre-wrap text-sm text-red-600">{b.error}</p>}
           {b.status === 'done' && <>
             <p className="text-xs text-zinc-500">{b.note}</p>
+            {(b.changes ?? []).length > 0 && <details className="text-xs text-zinc-600 dark:text-zinc-400" open>
+              <summary className="cursor-pointer">What changed ({b.changes.length})</summary>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">{b.changes.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></details>}
             {(b.warnings ?? []).map((w: string) => <p key={w} className="text-xs text-amber-700">{w}</p>)}
             <iframe src={fileUrl(b.pdf_path)} className="h-[44rem] w-full rounded-lg border border-zinc-200 dark:border-zinc-800" />
           </>}
           {ready.length > 1 && b.status !== 'queued' && (
             <form action={tailorResume.bind(null, b.job_id)} className="flex items-center gap-2 text-sm">
-              <span className="whitespace-nowrap text-zinc-500">Try another template</span>
+              <span className="whitespace-nowrap text-zinc-500">Use a different resume</span>
               <select name="template" className="input max-w-xs" defaultValue={b.template_id ?? def?.id}>
                 {ready.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
@@ -98,7 +102,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
                     {t.status === 'failed' && <span className="text-red-600"> · {t.error}</span>}
                   </div>
                 </form>
-                {t.is_default && <span className="badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" title="Used for Tailor resume and for every application packet">default</span>}
+                {t.is_default && <span className="badge bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" title="Wins ties when two of your resumes match a job equally well">default</span>}
                 <div className="flex gap-1">
                   {t.status === 'ready' && !t.is_default && <form action={setDefaultTemplate.bind(null, t.id)}><button className="btn-ghost">Make default</button></form>}
                   {t.source === 'git' && gitToken && t.status !== 'pending' && <form action={refreshTemplate.bind(null, t.id)}><button className="btn-ghost" title="Pull the latest version from Overleaf (read-only)">Refresh</button></form>}
@@ -125,7 +129,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
 
       <form action={addJobPacket} className="panel space-y-3 p-5">
         <h2 className="section-title">Tailor a resume to a job description</h2>
-        <p className="subtle">{def ? <>Uses your default Overleaf resume, “{def.name}”.</> : 'Uses the resume built from your Profile until you add an Overleaf resume above.'} For jobs already in your list, press <b>Tailor resume</b> on the <Link className="underline" href="/jobs">Jobs</Link> page.</p>
+        <p className="subtle">{def ? <>Uses whichever of your {ready.length} Overleaf resume{ready.length > 1 ? 's matches' : ' matches'} the job best.</> : 'Uses the resume built from your Profile until you add an Overleaf resume above.'} For jobs already in your list, press <b>Tailor resume</b> on the <Link className="underline" href="/jobs">Jobs</Link> page.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <input className="input" name="company" placeholder="Company" required maxLength={200} />
           <input className="input" name="role" placeholder="Job title" required maxLength={200} />

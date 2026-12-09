@@ -12,7 +12,7 @@ import { fitResume } from './packet/onepage.ts';
 import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
 import { keywordAudit, packetResume } from './packet/resume-source.ts';
 import { putFile } from './storage.ts';
-import { defaultTemplate, loadTemplate, tailorNote, tailorProject } from './templates/run.ts';
+import { chooseTemplate, tailorForJob, tailorNote } from './templates/run.ts';
 
 export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser; compileTex?: (tex: string) => Promise<Buffer> }
 
@@ -38,11 +38,12 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   let resumeNote: string | null = null;
   let resumeZipPath: string | null = null;
   const extraTerms: string[] = [];
-  // 1) Your default Overleaf template (Resumes page), duplicated and tailored to this job.
-  const template = process.env.LATEX_COMPILER === 'off' ? null : await defaultTemplate();
-  const fromTemplate = template && await tailorProject(await loadTemplate(template), template.main_file, a,
-    { profile, rewrites: p.tailored_bullets })
-    .catch((e: any) => { p.warnings.push(`Overleaf template "${template.name}" failed (${e?.message ?? e}); used the built-in resume instead.`); return null; });
+  // 1) The Overleaf resume (Resumes page) that best matches this job, copied and tailored to it
+  //    (by Claude from your own resumes and profile when ANTHROPIC_API_KEY is set).
+  const choice = process.env.LATEX_COMPILER === 'off' ? null : await chooseTemplate(a, profile);
+  const template = choice?.chosen;
+  const fromTemplate = choice && await tailorForJob(choice, a, { profile, rewrites: p.tailored_bullets })
+    .catch((e: any) => { p.warnings.push(`Overleaf template "${choice.chosen.name}" failed (${e?.message ?? e}); used the built-in resume instead.`); return null; });
   const compiler = fromTemplate ? null : await loadCompiler(profile.links?.portfolio);
   if (fromTemplate) {
     pdf = fromTemplate.pdf;
@@ -50,7 +51,8 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
     resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, fromTemplate.tex);
     resumeZipPath = await putFile(`resumes/${appId}/v${v}-overleaf.zip`, fromTemplate.zip);
     p.warnings.push(...fromTemplate.warnings);
-    resumeNote = tailorNote(template.name, fromTemplate);
+    resumeNote = [tailorNote(template!.name, fromTemplate), ...fromTemplate.changes].join('\n');
+    if (fromTemplate.ai) p.tailored_bullets = []; // Claude's rewrite replaces the per-bullet rewrites
   } else if (compiler) {
     const r = await buildLatexResume(compiler, a);
     pdf = r.pdf;

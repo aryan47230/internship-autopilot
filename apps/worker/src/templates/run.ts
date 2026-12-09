@@ -13,6 +13,7 @@ import { absPath, putFile } from '../storage.ts';
 import {
   cloneOverleaf, compileWithPages, findMainFile, pickEngine, readDir, readProjectZip, writeDir, zipFiles, type Files,
 } from './project.ts';
+import { aiTailor, flattenMain, pickTemplate, resumeModelFromEnv, type ResumeModel } from './ai-tailor.ts';
 import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -39,14 +40,14 @@ export interface TailoredProject {
  * `compile` is injectable for tests.
  */
 export async function tailorProject(template: Files, main: string, job: TailorJob,
-  opts: { profile?: Profile | null; rewrites?: { original: string; tailored: string }[];
+  opts: { profile?: Profile | null; rewrites?: { original: string; tailored: string }[]; keepOrder?: boolean;
     compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }> } = {}): Promise<TailoredProject> {
   const p = opts.profile;
   const vocab = p ? [...(p.skills?.languages ?? []), ...(p.skills?.frameworks ?? []), ...(p.skills?.tools ?? []),
     ...(p.skills?.groups ?? []).flatMap((g) => g.items)] : [];
   const plans: { file: string; src: string; plan: TailorPlan }[] = includedTex(template, main).map((file) => {
     const src = template.get(file)!.toString('utf8');
-    return { file, src, plan: planTailoring(src, job, { file, vocab, rewrites: opts.rewrites }) };
+    return { file, src, plan: planTailoring(src, job, { file, vocab, rewrites: opts.rewrites, keepOrder: opts.keepOrder }) };
   });
   const ranks = new Map(plans.flatMap((x) => [...x.plan.ranks]));
   const optional = [...ranks.keys()].sort((a, b) => ranks.get(a)! - ranks.get(b)!);
@@ -74,8 +75,10 @@ export async function tailorProject(template: Files, main: string, job: TailorJo
   };
 }
 
-export function tailorNote(name: string, t: TailoredProject) {
-  return `Your Overleaf template "${name}": ${t.reordered} list(s) reordered for the job`
+export function tailorNote(name: string, t: TailoredProject & { ai?: boolean }) {
+  const fit = t.dropped ? `, left out ${t.dropped} bullet(s) to fit one page` : '';
+  if (t.ai) return `Claude tailored your Overleaf resume "${name}" to this job using only your own resumes and profile${fit}`;
+  return `Your Overleaf resume "${name}": ${t.reordered} list(s) reordered for the job`
     + `${t.rewritten ? `, ${t.rewritten} bullet(s) rewritten` : ''}`
     + `${t.dropped ? `, left out ${t.dropped} least-relevant bullet(s) to fit one page` : ', nothing left out'}`;
 }
@@ -84,11 +87,55 @@ export async function loadTemplate(t: { dir: string }): Promise<Files> {
   return readDir(absPath(t.dir));
 }
 
-/** The default template, if you've imported one and it's ready. */
-export async function defaultTemplate() {
-  const { rows: [t] } = await db().query(
-    `select * from resume_templates where status = 'ready' order by is_default desc, created_at limit 1`);
-  return t ?? null;
+export interface ReadyTemplate { id: string; name: string; main_file: string; dir: string; files: Files; text: string; isDefault: boolean }
+
+/** Every ready template with its text (\input files inlined), for picking one and as facts for Claude. */
+export async function readyTemplates() {
+  const { rows } = await db().query(`select * from resume_templates where status = 'ready' order by is_default desc, created_at`);
+  const out: ReadyTemplate[] = [];
+  for (const t of rows) {
+    try {
+      const files = await loadTemplate(t);
+      out.push({ id: t.id, name: t.name, main_file: t.main_file, dir: t.dir, files, text: flattenMain(files, t.main_file), isDefault: !!t.is_default });
+    } catch (e: any) { log('template unreadable', t.id, e?.message); }
+  }
+  return out;
+}
+
+/** The template that best matches the job (or the one you picked), or null with no templates. */
+export async function chooseTemplate(job: TailorJob, profile?: Profile | null, templateId?: string | null) {
+  const all = await readyTemplates();
+  const vocab = profile ? [...(profile.skills?.languages ?? []), ...(profile.skills?.frameworks ?? []), ...(profile.skills?.tools ?? []),
+    ...(profile.skills?.groups ?? []).flatMap((g) => g.items)] : [];
+  const chosen = (templateId && all.find((t) => t.id === templateId)) || pickTemplate(all, job, vocab);
+  return chosen ? { chosen, others: all.filter((t) => t !== chosen) } : null;
+}
+
+/**
+ * Tailors a template to a job. With ANTHROPIC_API_KEY, Claude rewrites it from your own resumes and
+ * profile (checked, then fitted to one page); without a key, or if that fails, the local tailoring
+ * reorders and trims your bullets.
+ */
+export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof chooseTemplate>>>, job: TailorJob, opts: {
+  profile?: Profile | null; rewrites?: { original: string; tailored: string }[];
+  compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>; model?: ResumeModel | null;
+}): Promise<TailoredProject & { ai: boolean; changes: string[] }> {
+  const { chosen, others } = c;
+  const model = opts.model === undefined ? resumeModelFromEnv() : opts.model;
+  const fallbackWarnings: string[] = [];
+  if (model) {
+    try {
+      const ai = await aiTailor(chosen.files, chosen.main_file, job,
+        { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
+      const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
+      return { ...t, ai: true, changes: ai.changes };
+    } catch (e: any) {
+      log('AI resume failed, using local tailoring', e?.message);
+      fallbackWarnings.push(`Claude's version wasn't used (${String(e?.message ?? e).slice(0, 200)}). This one only reorders and trims your template.`);
+    }
+  } else fallbackWarnings.push('Without ANTHROPIC_API_KEY the app only reorders and trims your template. Add a key for Claude to pick and rewrite experiences for each job.');
+  const t = await tailorProject(chosen.files, chosen.main_file, job, { profile: opts.profile, rewrites: opts.rewrites, compile: opts.compile });
+  return { ...t, warnings: [...fallbackWarnings, ...t.warnings], ai: false, changes: [] };
 }
 
 export async function runPendingTemplates(): Promise<number> {
@@ -125,28 +172,32 @@ export async function runPendingTemplates(): Promise<number> {
   return rows.length;
 }
 
-export async function runPendingBuilds(compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>): Promise<number> {
+export async function runPendingBuilds(compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>,
+  model?: ResumeModel | null): Promise<number> {
   const { rows } = await db().query(
-    `select b.id, b.job_id, t.id as template_id, t.name, t.dir, t.main_file, t.status as t_status, j.company, j.role, j.jd_text
-       from resume_builds b join jobs j on j.id = b.job_id left join resume_templates t on t.id = b.template_id
+    `select b.id, b.job_id, b.template_id, b.auto_template, j.company, j.role, j.jd_text
+       from resume_builds b join jobs j on j.id = b.job_id
       where b.status = 'queued' order by b.created_at limit 3`);
   if (!rows.length) return 0;
   const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
   for (const b of rows) {
     try {
-      if (!b.template_id || b.t_status !== 'ready') throw new Error('Template is missing or not ready');
-      // AI rewrites of your Profile bullets from this job's latest packet, if there is one.
+      if (!b.auto_template && !b.template_id) throw new Error('Template is missing or was removed');
+      const c = await chooseTemplate(b, prof?.data, b.auto_template ? null : b.template_id);
+      if (!c || (!b.auto_template && c.chosen.id !== b.template_id)) throw new Error('Template is missing or not ready');
+      // AI rewrites of your Profile bullets from this job's latest packet, if there is one (local tailoring only).
       const { rows: [pk] } = await db().query(
         `select p.tailored_bullets from packets p join applications a on a.id = p.application_id
           where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
-      const t = await tailorProject(await loadTemplate(b), b.main_file, b,
-        { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile });
+      const t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile, model });
       const base = `resumes/builds/${b.id}`;
       await db().query(
-        `update resume_builds set status = 'done', pdf_path = $2, tex_path = $3, zip_path = $4, note = $5, warnings = $6, finished_at = now() where id = $1`,
-        [b.id, await putFile(`${base}/resume.pdf`, t.pdf), await putFile(`${base}/${b.main_file.split('/').pop()}`, t.tex),
-         await putFile(`${base}/overleaf.zip`, t.zip), tailorNote(b.name, t), JSON.stringify(t.warnings)]);
-      log('resume built', b.id, b.company, b.role);
+        `update resume_builds set status = 'done', template_id = $7, pdf_path = $2, tex_path = $3, zip_path = $4, note = $5, warnings = $6,
+           changes = $8, finished_at = now() where id = $1`,
+        [b.id, await putFile(`${base}/resume.pdf`, t.pdf), await putFile(`${base}/${c.chosen.main_file.split('/').pop()}`, t.tex),
+         await putFile(`${base}/overleaf.zip`, t.zip), tailorNote(c.chosen.name, t), JSON.stringify(t.warnings), c.chosen.id,
+         JSON.stringify(t.changes)]);
+      log('resume built', b.id, b.company, b.role, c.chosen.name, t.ai ? '(Claude)' : '(local)');
     } catch (e: any) {
       await db().query(`update resume_builds set status = 'failed', error = $2, finished_at = now() where id = $1`, [b.id, String(e?.message ?? e).slice(0, 800)]);
     }
