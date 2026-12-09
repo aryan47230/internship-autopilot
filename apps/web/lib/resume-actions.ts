@@ -9,6 +9,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { overleafIds } from '@autopilot/core/overleaf';
 import { requireAuth } from './auth';
 import { db, tx } from './db';
 
@@ -27,7 +28,6 @@ async function onResumes(work: () => Promise<void>) {
   redirect(error ? `/resume?error=${encodeURIComponent(error)}` : '/resume');
 }
 
-const OVERLEAF_ID = /(?:overleaf\.com\/project\/|git\.overleaf\.com\/|^)([0-9a-f]{24})\b/i;
 
 /** Overleaf → Menu → Download → Source gives a .zip per project. Several can be uploaded at once. */
 export async function uploadTemplates(fd: FormData) {
@@ -54,9 +54,10 @@ export async function linkOverleafProjects(fd: FormData) {
   await requireAuth();
   await onResumes(async () => {
     const token = String(fd.get('token') ?? '').trim();
-    const ids = [...new Set(String(fd.get('links') ?? '').split(/[\s,]+/).map((l) => OVERLEAF_ID.exec(l)?.[1]?.toLowerCase()).filter(Boolean))];
-    if (!ids.length) throw new Error('Those links have no Overleaf project id. Open each resume in Overleaf and copy the address bar '
-      + '(https://www.overleaf.com/project/ followed by 24 letters and digits). Share links (overleaf.com/read/...) can\'t be used with Git.');
+    const { ids, rest } = overleafIds(String(fd.get('links') ?? ''));
+    if (!ids.length) throw new Error(`No Overleaf project id found in what you pasted${rest[0] ? ` (${rest[0].replace(/^(https?:\/\/[^/]+\/[^/]{0,12}).*/, '$1…')})` : ''}. `
+      + 'Open each resume in Overleaf and copy the address bar: https://www.overleaf.com/project/ followed by a 24-character id. '
+      + 'Share links (overleaf.com/read/… or a link sent by email) don\'t contain the id.');
     if (!token && !process.env.OVERLEAF_GIT_TOKEN) throw new Error('Paste your Overleaf Git token (Overleaf → Account Settings → Git integration)');
     for (const id of ids) {
       await db().query(
