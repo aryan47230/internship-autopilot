@@ -162,3 +162,14 @@ describe.runIf(hasDb)('Resumes page worker steps', () => {
     expect(readFileSync(join(process.env.STORAGE_DIR!, t.dir, 'main.tex')).equals(fx('main.tex'))).toBe(true);
   });
 });
+
+describe('Overleaf links pasted on the Resumes page', () => {
+  it('finds project ids in project links, Git URLs and commands, and bare ids', async () => {
+    const { overleafIds } = await import('../packages/core/src/overleaf.ts');
+    const id = '64a1b2c3d4e5f60718293a4b', id2 = '6750FFAAbbccddeeff001122';
+    expect(overleafIds(`https://www.overleaf.com/project/${id}/detached?x=1#y\ngit clone https://git@git.overleaf.com/${id2}\n${id}`))
+      .toEqual({ ids: [id, id2.toLowerCase()], rest: [] });
+    expect(overleafIds('https://www.overleaf.com/read/abcdefghijkl  https://www.overleaf.com/1234567890abcdefghij'))
+      .toEqual({ ids: [], rest: ['https://www.overleaf.com/read/abcdefghijkl', 'https://www.overleaf.com/1234567890abcdefghij'] });
+  });
+});
