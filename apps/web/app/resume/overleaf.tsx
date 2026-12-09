@@ -19,7 +19,7 @@ export async function OpenInOverleaf({ zipPath, texPath, engine, className = 'bt
   const tex = zip ? null : await read(texPath);
   if (!zip && !tex) return null;
   return (
-    <form action="https://www.overleaf.com/docs" method="post" target="_blank" className="inline">
+    <form action="https://www.overleaf.com/docs" method="post" target="_blank" className="inline-block">
       {zip
         ? <input type="hidden" name="snip_uri" value={`data:application/zip;base64,${zip.toString('base64')}`} />
         : <input type="hidden" name="encoded_snip" value={encodeURIComponent(tex!.toString('utf8'))} />}

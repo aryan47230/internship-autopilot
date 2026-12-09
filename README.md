@@ -25,7 +25,7 @@ INGEST → TRIAGE → PACKET → DRY RUN → REVIEW → APPROVE → SUBMIT
 - **Visible CAPTCHA or bot check → stop.** It's never solved or bypassed.
 - EEO questions use only your saved Profile answers (default "Decline to self-identify"). Attestations / signatures always need you. Authorization, sponsorship and clearance answers come from Profile, never from the model.
 - Max 25/day, 3/hour per ATS, random 30–120 s gaps. One submission per job, ever.
-- **Kill switch** in the header. Submissions start **paused** on a fresh install.
+- **Kill switch**: the **Auto-submit** switch at the bottom of the sidebar. Submissions start **paused** on a fresh install.
 - Every submission keeps a confirmation screenshot.
 - LinkedIn Easy Apply and Handshake are **never automated** and are not scraped.
 
@@ -73,13 +73,13 @@ Double-click **`Install Internship Autopilot.cmd`** in the repo folder once. The
 - At each start it pulls the latest code from GitHub. It only installs, migrates and rebuilds when something changed.
 - If Tailscale is installed and signed in, it keeps **Tailscale Serve** pointed at the site. Your link is `https://<laptop>.<tailnet>.ts.net`, which is private to your devices. The link is saved in `storage\url.txt`.
 - Shortcuts on the Desktop and in the Start menu: **Internship Autopilot** opens your link in its own Chrome or Edge window. **Restart Internship Autopilot** restarts everything and picks up updates right away. To put one on the taskbar: Start → find it → right-click → **Pin to taskbar**.
-- The worker scans for jobs at start, every 2 hours, on wake from sleep, and when you press **↻ Scan now**.
+- The worker scans for jobs at start, every 2 hours, on wake from sleep, and when you press **Scan for new jobs** in the sidebar.
 
 The laptop must be on and awake for the link to work. Logs are in `storage\logs\`. To remove it, run `scripts\windows\install.ps1 -Uninstall`.
 
 ## Google Sheets tracker (optional)
 
-Go to **Settings → Google Sheets tracker** and follow the four steps. It's all in the browser and takes about 2 minutes. You paste a small script into script.google.com, deploy it as a web app, and paste its URL back into Settings. The app then creates an **Internship Autopilot** spreadsheet in your Google Drive. Every application is listed there, using the spec's columns from App ID to Notes. The sheet updates within a minute of any change and at least every 15 minutes, and it includes jobs from **Generate packet from a JD**. Job URLs you paste into the sheet's **Manual Add** tab are imported on the next sync. Sync is one-way, from the app to the sheet, so edits to the Applications tab get overwritten.
+Go to **Settings → Google Sheets tracker** and follow the four steps. It's all in the browser and takes about 2 minutes. You paste a small script into script.google.com, deploy it as a web app, and paste its URL back into Settings. The app then creates an **Internship Autopilot** spreadsheet in your Google Drive. Every application is listed there, using the spec's columns from App ID to Notes. The sheet updates within a minute of any change and at least every 15 minutes, and it includes resumes made on the **Resumes** page. Job URLs you paste into the sheet's **Manual Add** tab are imported on the next sync. Sync is one-way, from the app to the sheet, so edits to the Applications tab get overwritten.
 
 ## Tests
 
@@ -108,13 +108,13 @@ The app's version of the "n8n job search workflow" idea, without scraping Linked
 - **Filters** (Settings → Job search): terms you'll take (default Spring, Summer and Fall 2027), fields (CS, ECE, data science / AI), and bachelor's level only (Master's- or PhD-only postings are hidden, using SimplifyJobs' degree list, the title or the description). Filtered jobs are hidden, not deleted: tick **Show filtered out** on the Jobs page to see them and why.
 - **Visa sponsorship toggle**: when Profile says you need sponsorship now *or in the future*, roles that say they won't sponsor are **kept and flagged 🛂** by default (with a small logistics penalty), or hidden if you switch the setting. **Hide 🛂 no-sponsorship** on the Jobs page hides them for one search. US-citizen / clearance-only roles work the same way with 🇺🇸.
 - **Weighted fit** (0–100, every job, every scan, no API cost): skills and tools 40, relevant experience 25, responsibilities 15, education 10, domain 5, logistics 5, minus up to 10 for red flags. It compares the posting with your Profile (skills, experience, projects, coursework), the portfolio resume data and imported profile data. **Why fit N?** under each job shows every bucket's evidence. Change the weights under Settings → Ranking weights; **Best match** combines fit with source quality, freshness and competition using the second row of weights. Jobs known only by title get a rough score pulled toward 50 until the description arrives.
-- **Daily picks** (Picks page): every day after the hour you set, the top N new jobs by Best match that pass your filters. With `ANTHROPIC_API_KEY`, Claude reviews each one with the same weights, explains the score, lists gaps, drafts a cover letter and lists tagged resume edits (`[ADD]`, `[QUANTIFY]`, ...). They go to the Google Sheet's **Daily Picks** tab and, if you tick the box, to your own inbox through your Sheets script. Nothing is sent to employers and nothing is applied to: you still triage every pick. **Run picks now** runs it right away; `npm run cli picks` does the same from a terminal.
+- **Daily picks** (Jobs → Top picks): every day after the hour you set, the top N new jobs by Best match that pass your filters. With `ANTHROPIC_API_KEY`, Claude reviews each one with the same weights, explains the score, lists gaps, drafts a cover letter and lists tagged resume edits (`[ADD]`, `[QUANTIFY]`, ...). They go to the Google Sheet's **Daily Picks** tab and, if you tick the box, to your own inbox through your Sheets script. Nothing is sent to employers and nothing is applied to: you still triage every pick. **Run picks now** runs it right away; `npm run cli picks` does the same from a terminal.
 
 If you set up the Sheets tracker before this, copy the script from Settings again and redeploy it (Deploy → Manage deployments → edit → New version) so it can write the Daily Picks tab and send the email. Google asks you to allow "send email as you" once.
 
 ## Generate a packet for a job you apply to manually
 
-Use **Jobs → Generate packet from a JD**, enter the posting details, and paste the
+Use the **Resumes** page (also linked from Jobs), enter the posting details, and paste the
 description. The review page receives a draft PDF, Overleaf source, keyword audit,
 and outreach drafts once the worker runs. It never opens or submits the form for
 these jobs. Use **I applied myself** to record an external application.
@@ -140,7 +140,7 @@ It is always exactly one page and fills it:
 - The review page shows the PDF and the Overleaf `.tex`. CLI: `npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme`.
 
 ### Your Overleaf resumes as templates (Resumes page)
-Open **Resumes** in the top bar and add the resumes you already have in Overleaf. Each one becomes a template:
+Open **Resumes** in the sidebar and add the resumes you already have in Overleaf. Each one becomes a template:
 
 - **Upload** (any Overleaf plan): in Overleaf open the resume → **Menu → Download → Source**, then upload the .zip. You can pick several at once.
 - **Link with Git** (Overleaf premium): paste project links, one per line, and a Git token from Overleaf → Account Settings → Git integration (or put it in `OVERLEAF_GIT_TOKEN`). The app clones a read-only copy and never pushes. With the token in `.env`, ↻ pulls the latest version.

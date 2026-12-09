@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth';
-import { addJobPacket, addManualUrl, triage } from '@/lib/actions';
-import { tailorResume } from '@/lib/resume-actions';
+import { addManualUrl } from '@/lib/actions';
 import { db } from '@/lib/db';
-import { ago, compDot, TIER_BADGE } from '@/lib/format';
+import { ago, compLabel, flagCls, TIER_BADGE } from '@/lib/format';
+import { CompanyAvatar, FitBadge, JobActions, JobTabs, PageHeader } from '../ui';
 import { BEST_MATCH_SQL, SORT_WEIGHTS_LATERAL } from '@autopilot/core/quality';
 import { FitDetails } from './fit';
 
@@ -62,87 +62,96 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
     for (const [k, v] of Object.entries(merged)) for (const x of many(v ?? undefined)) if (x != null) u.append(k, x);
     return `/jobs?${u}`;
   };
-  const chip = (on: boolean) => `badge border ${on ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200' : 'border-zinc-300 text-zinc-600'}`;
+  const activeFilters = [one(sp.ats), one(sp.term), one(sp.direct), one(sp.closed), one(sp.hidden), hideNoSponsor ? '1' : undefined, posted !== 'any' ? posted : undefined, many(sp.tier).length ? '1' : undefined].filter(Boolean).length;
 
   return (
-    <div className="space-y-4">
-      <form className="card flex flex-wrap items-end gap-3 text-sm" action="/jobs">
-        <label>Search<input name="q" defaultValue={q} className="input" placeholder="company, role, city" /></label>
-        <label>Sort<select name="sort" defaultValue={sort} className="input">
-          <option value="best">Best match</option><option value="recent">Most recent</option><option value="source">Best source first</option>
-          <option value="competition">Least competition</option><option value="fit">Highest fit</option><option value="deadline">Deadline soonest</option></select></label>
-        <label>Posted<select name="posted" defaultValue={posted} className="input"><option value="1">24h</option><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option><option value="any">Any</option></select></label>
-        <label>ATS<select name="ats" defaultValue={one(sp.ats) ?? ''} className="input"><option value="">Any</option><option>greenhouse</option><option>lever</option><option>ashby</option><option>workday</option><option>other</option></select></label>
-        <fieldset className="flex items-center gap-2"><legend className="text-xs">Board</legend>
-          {[1, 2, 3, 4].map((t) => (<label key={t} className="flex items-center gap-1"><input type="checkbox" name="tier" value={t} defaultChecked={tiers.includes(t)} />{TIER_BADGE[t].label}</label>))}</fieldset>
-        <label className="flex items-center gap-1"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct link only</label>
-        <label className="flex items-center gap-1"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Show closed</label>
-        <label>Term<select name="term" defaultValue={one(sp.term) ?? ''} className="input"><option value="">Any wanted</option><option>Summer 2027</option><option>Fall 2027</option><option>Spring 2027</option></select></label>
-        <label className="flex items-center gap-1" title="Roles your search settings hide: outside ECE/CS/DS, wrong term, Master's/PhD only, ..."><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Show filtered out</label>
-        {needsSponsor && <label className="flex items-center gap-1" title="Roles that say they won't sponsor a visa. Your profile says you need sponsorship now or later."><input type="checkbox" name="sponsor" value="hide" defaultChecked={hideNoSponsor} />Hide 🛂 no-sponsorship</label>}
-        <input type="hidden" name="view" value={view} />
-        <button className="btn">Apply filters</button>
-      </form>
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {['untriaged', 'shortlisted', 'skipped', 'all'].map((v) => <Link key={v} href={link({ view: v, page: null })} className={chip(view === v)}>{v}</Link>)}
-        <span className="text-zinc-500">· {cnt.n} jobs{needsSponsor ? (hideNoSponsor ? ' · hiding 🛂 no-sponsorship roles' : ' · 🛂 no-sponsorship roles shown and flagged') : ''}</span>
-        <Link href="/picks" className="badge border border-emerald-600 text-emerald-800">★ Today's picks</Link>
-        <details className="ml-auto">
-          <summary className="btn cursor-pointer">Generate packet from a JD</summary>
-          <form action={addJobPacket} className="grid gap-2 p-2">
-            <input className="input" name="company" placeholder="Company" required maxLength={200} />
-            <input className="input" name="role" placeholder="Job title" required maxLength={200} />
-            <input className="input" name="location" placeholder="Location (optional)" maxLength={200} />
-            <input className="input" name="url" type="url" placeholder="Job posting URL" required />
-            <textarea className="input" name="jd" placeholder="Paste the job description" rows={8} required minLength={40} maxLength={40000} />
-            <button className="btn">Generate for manual application</button>
+    <div>
+      <PageHeader title="Jobs" subtitle={<>{cnt.n} {cnt.n === 1 ? 'job' : 'jobs'}{needsSponsor && (hideNoSponsor ? ' · hiding roles that won\'t sponsor a visa' : ' · roles that won\'t sponsor a visa are flagged 🛂')}</>}>
+        <details className="relative">
+          <summary className="btn cursor-pointer list-none">+ Add a job</summary>
+          <form action={addManualUrl} className="panel absolute right-0 z-20 mt-2 flex w-80 gap-2 p-3 shadow-lg">
+            <input name="url" type="url" required className="input" placeholder="Paste a job posting URL" /><button className="btn-primary">Add</button>
           </form>
         </details>
-        <form action={addManualUrl} className="ml-auto flex gap-2"><input name="url" className="input w-64" placeholder="Paste a job URL to add it" /><button className="btn">Add</button></form>
-      </div>
+        <Link href="/resume" className="btn">Tailor a resume to a JD</Link>
+      </PageHeader>
+      <JobTabs current={view as 'untriaged' | 'shortlisted' | 'skipped' | 'all'} />
 
-      <div className="space-y-2">
-        {jobs.map((j) => (
-          <div key={j.id} className="card flex flex-wrap items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold">{j.company}</span>
-                <span className={`badge ${TIER_BADGE[j.source_tier].cls}`}>{TIER_BADGE[j.source_tier].label}</span>
-                <span className="text-xs">{compDot(j.competition_score)}</span>
-                {(j.fit_score ?? j.profile_fit) != null && <span className="badge bg-zinc-100 dark:bg-zinc-800" title={j.fit_score != null ? 'AI fit score' : 'Match with your portfolio and resume'}>fit {j.fit_score ?? j.profile_fit}</span>}
-                {j.priority === 'high' && <span className="badge bg-rose-100 text-rose-800">★ priority</span>}
-                {j.is_closed && <span className="badge bg-zinc-200 text-zinc-600">🔒 closed</span>}
-                {(j.flags ?? []).map((f: string) => <span key={f} className={`badge ${f.startsWith('🛂') || f.startsWith('🇺🇸') ? 'bg-amber-100 text-amber-900' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800'}`}
-                  title={f.startsWith('🛂') ? 'The posting says it will not sponsor a visa. Check whether that covers only now or also after graduation.' : undefined}>{f}</span>)}
-                {!(j.flags ?? []).length && j.no_sponsorship && <span title="No sponsorship">🛂</span>}{!(j.flags ?? []).length && j.citizenship_required && <span title="US citizenship required">🇺🇸</span>}
-                {(j.terms ?? []).length > 0 && <span className="text-xs text-zinc-500">{j.terms.join(' / ')}</span>}
-              </div>
-              <div className="text-sm">{j.role}</div>
-              <div className="text-xs text-zinc-500">
-                {j.location ?? '—'} · {j.pay ?? 'pay not listed'} · first seen {ago(j.first_seen_anywhere)} · {j.ats} · q{j.quality_score}
-                {j.all_sources?.length > 1 && <> · seen on {j.all_sources.join(', ')}</>}
-                {j.hidden_reason && <span className="text-red-600"> · {j.hidden_reason}</span>}
-                {j.filter_reason && <span className="text-red-600"> · filtered: {j.filter_reason}</span>}
-              </div>
-              {j.fit_breakdown && <FitDetails fit={j.fit_breakdown} />}
-            </div>
-            <div className="flex items-center gap-2">
-              {j.apply_url && <a className="btn" href={j.apply_url} target="_blank" rel="noreferrer noopener">Open ↗</a>}
-              <form action={tailorResume.bind(null, j.id)}><button className="btn" title="Copy your Overleaf resume and tailor it to this job (one page, PDF)">Tailor resume</button></form>
-              {j.app_id && !['new', 'skipped'].includes(j.app_status) ? (
-                <Link className="btn" href={`/review/${j.app_id}`}>{j.app_status.replace(/_/g, ' ')} →</Link>
-              ) : (<>
-                <form action={triage.bind(null, j.id, 'skip')}><button className="btn" title="Skip">✕ Skip</button></form>
-                <form action={triage.bind(null, j.id, 'priority')}><button className="btn" title="High priority">★</button></form>
-                <form action={triage.bind(null, j.id, 'shortlist')}><button className="btn-primary" title="Shortlist: builds packet + dry run">✓ Shortlist</button></form>
-              </>)}
+      <form action="/jobs" className="mb-4 space-y-2">
+        <input type="hidden" name="view" value={view} />
+        <div className="grid gap-2 sm:grid-cols-[1fr_12rem_auto]">
+          <input name="q" defaultValue={q} className="input" placeholder="Search company, role or city" />
+          <select name="sort" defaultValue={sort} className="input">
+            <option value="best">Best match</option><option value="recent">Most recent</option><option value="fit">Highest fit</option>
+            <option value="competition">Least competition</option><option value="deadline">Deadline soonest</option><option value="source">Best source first</option></select>
+          <button className="btn-primary">Search</button>
+        </div>
+        <details className="text-sm" open={activeFilters > 0}>
+          <summary className="btn-ghost cursor-pointer px-1">Filters{activeFilters > 0 && <span className="count ml-1">{activeFilters}</span>}</summary>
+          <div className="panel mt-2 grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1"><span className="block text-xs text-zinc-500">Posted</span><select name="posted" defaultValue={posted} className="input"><option value="1">Last 24 hours</option><option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="any">Any time</option></select></label>
+            <label className="space-y-1"><span className="block text-xs text-zinc-500">Term</span><select name="term" defaultValue={one(sp.term) ?? ''} className="input"><option value="">Any I want</option><option>Summer 2027</option><option>Fall 2027</option><option>Spring 2027</option></select></label>
+            <label className="space-y-1"><span className="block text-xs text-zinc-500">Application system</span><select name="ats" defaultValue={one(sp.ats) ?? ''} className="input"><option value="">Any</option><option>greenhouse</option><option>lever</option><option>ashby</option><option>workday</option><option>other</option></select></label>
+            <fieldset className="space-y-1"><legend className="mb-1 text-xs text-zinc-500">Source quality</legend>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">{[1, 2, 3, 4].map((t) => (<label key={t} className="flex items-center gap-1.5"><input type="checkbox" name="tier" value={t} defaultChecked={tiers.includes(t)} />{TIER_BADGE[t].label}</label>))}</div></fieldset>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 sm:col-span-2 lg:col-span-4">
+              <label className="flex items-center gap-1.5"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct company link only</label>
+              <label className="flex items-center gap-1.5"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Include closed</label>
+              <label className="flex items-center gap-1.5" title="Roles your search settings hide: outside ECE/CS/DS, wrong term, Master's/PhD only, ..."><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Include filtered out</label>
+              {needsSponsor && <label className="flex items-center gap-1.5" title="Roles that say they won't sponsor a visa. Your profile says you need sponsorship now or later."><input type="checkbox" name="sponsor" value="hide" defaultChecked={hideNoSponsor} />Hide roles with no visa sponsorship</label>}
+              <Link href={`/jobs?view=${view}`} className="ml-auto text-zinc-500 underline">Clear filters</Link>
             </div>
           </div>
-        ))}
-      </div>
-      <div className="flex justify-between text-sm">
-        {page > 1 ? <Link className="btn" href={link({ page: String(page - 1) })}>← Prev</Link> : <span />}
+        </details>
+      </form>
+
+      {jobs.length === 0 ? (
+        <div className="panel p-10 text-center">
+          <p className="font-medium">No jobs here</p>
+          <p className="subtle mt-1">{view === 'untriaged' ? 'You\'re all caught up. New roles show up after each scan.' : 'Try another tab or clear your filters.'}</p>
+        </div>
+      ) : (
+        <div className="panel divide">
+          {jobs.map((j) => {
+            const comp = compLabel(j.competition_score);
+            return (
+              <div key={j.id} className="flex flex-wrap items-start gap-4 px-4 py-4 sm:flex-nowrap">
+                <CompanyAvatar name={j.company} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-semibold">{j.role}</span>
+                    {j.priority === 'high' && <span className="text-amber-500" title="High priority">★</span>}
+                  </div>
+                  <div className="text-sm text-zinc-600 dark:text-zinc-400">{j.company} · {j.location ?? 'Location not listed'} · {ago(j.first_seen_anywhere)}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(j.terms ?? []).length > 0 && <span className="pill">{j.terms.join(' / ')}</span>}
+                    {j.pay && <span className="pill">{j.pay}</span>}
+                    <span className={`badge ${TIER_BADGE[j.source_tier].cls}`} title="How trustworthy the source is">{TIER_BADGE[j.source_tier].label}</span>
+                    {comp && <span className="pill" title="Estimated">{comp}</span>}
+                    {j.is_closed && <span className="pill">Closed</span>}
+                    {(j.flags ?? []).map((f: string) => <span key={f} className={`badge ${flagCls(f)}`}
+                      title={f.startsWith('🛂') ? 'The posting says it will not sponsor a visa. Check whether that covers only now or also after graduation.' : undefined}>{f}</span>)}
+                    {!(j.flags ?? []).length && j.no_sponsorship && <span className={`badge ${flagCls('🛂')}`}>🛂 no sponsorship</span>}
+                    {!(j.flags ?? []).length && j.citizenship_required && <span className={`badge ${flagCls('🇺🇸')}`}>🇺🇸 US citizenship</span>}
+                    {j.hidden_reason && <span className="badge bg-red-50 text-red-700">{j.hidden_reason}</span>}
+                    {j.filter_reason && <span className="badge bg-red-50 text-red-700">filtered: {j.filter_reason}</span>}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                    {j.fit_breakdown && <FitDetails fit={j.fit_breakdown} />}
+                    <details className="text-zinc-500">
+                      <summary className="cursor-pointer hover:text-zinc-900 dark:hover:text-zinc-100">Source</summary>
+                      <div className="mt-1">{j.ats} · quality {j.quality_score}{j.all_sources?.length > 1 && <> · seen on {j.all_sources.join(', ')}</>}</div>
+                    </details>
+                  </div>
+                </div>
+                <FitBadge score={j.fit_score ?? j.profile_fit} title={j.fit_score != null ? 'Fit score' : 'Match with your portfolio and resume'} />
+                <JobActions jobId={j.id} appId={j.app_id} appStatus={j.app_status} applyUrl={j.apply_url} />
+              </div>);
+          })}
+        </div>
+      )}
+      <div className="mt-4 flex justify-between text-sm">
+        {page > 1 ? <Link className="btn" href={link({ page: String(page - 1) })}>← Previous</Link> : <span />}
         {page * 50 < cnt.n && <Link className="btn" href={link({ page: String(page + 1) })}>Next →</Link>}
       </div>
     </div>

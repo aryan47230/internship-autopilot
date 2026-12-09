@@ -9,7 +9,6 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { upsertJob } from '@autopilot/core';
 import { requireAuth } from './auth';
 import { db, tx } from './db';
 
@@ -32,8 +31,8 @@ export async function uploadTemplates(fd: FormData) {
     n++;
   }
   if (!n) throw new Error('Choose one or more .zip files downloaded from Overleaf');
-  revalidatePath('/resumes');
-  redirect('/resumes');
+  revalidatePath('/resume');
+  redirect('/resume');
 }
 
 /** Overleaf Git integration (premium plans): project links, one per line, cloned read-only. */
@@ -47,14 +46,14 @@ export async function linkOverleafProjects(fd: FormData) {
     await db().query(
       `insert into resume_templates (name, source, overleaf_project_id, git_token) values ('', 'git', $1, $2)`, [id, token || null]);
   }
-  revalidatePath('/resumes');
-  redirect('/resumes');
+  revalidatePath('/resume');
+  redirect('/resume');
 }
 
 export async function refreshTemplate(id: string) {
   await requireAuth();
   await db().query(`update resume_templates set status = 'pending', error = null, updated_at = now() where id = $1 and source = 'git'`, [id]);
-  revalidatePath('/resumes');
+  revalidatePath('/resume');
 }
 
 export async function setDefaultTemplate(id: string) {
@@ -63,14 +62,14 @@ export async function setDefaultTemplate(id: string) {
     await c.query(`update resume_templates set is_default = false where is_default`);
     await c.query(`update resume_templates set is_default = true where id = $1`, [id]);
   });
-  revalidatePath('/resumes');
+  revalidatePath('/resume');
 }
 
 export async function renameTemplate(id: string, fd: FormData) {
   await requireAuth();
   const name = String(fd.get('name') ?? '').trim().slice(0, 120);
   if (name) await db().query(`update resume_templates set name = $2 where id = $1`, [id, name]);
-  revalidatePath('/resumes');
+  revalidatePath('/resume');
 }
 
 /** Removes the app's copy only. */
@@ -81,14 +80,14 @@ export async function removeTemplate(id: string) {
     const abs = resolve(join(storageRoot(), rel));
     if (abs.startsWith(storageRoot() + sep + 'templates' + sep)) await rm(abs, { recursive: true, force: true });
   }
-  revalidatePath('/resumes');
+  revalidatePath('/resume');
 }
 
 async function queueBuild(jobId: string, templateId: string | null) {
   const { rows: [t] } = templateId
     ? await db().query(`select id from resume_templates where id = $1 and status = 'ready'`, [templateId])
     : await db().query(`select id from resume_templates where status = 'ready' order by is_default desc, created_at limit 1`);
-  if (!t) redirect('/resumes?need=template');
+  if (!t) redirect('/resume?need=template');
   const { rows: [b] } = await db().query(`insert into resume_builds (job_id, template_id) values ($1, $2) returning id`, [jobId, t.id]);
   return b.id as string;
 }
@@ -97,23 +96,6 @@ async function queueBuild(jobId: string, templateId: string | null) {
 export async function tailorResume(jobId: string, fd?: FormData) {
   await requireAuth();
   const id = await queueBuild(jobId, (fd?.get('template') as string) || null);
-  revalidatePath('/resumes');
-  redirect(`/resumes?build=${id}`);
-}
-
-/** Tailor to a job description that isn't in the job list. */
-export async function tailorResumeToJd(fd: FormData) {
-  await requireAuth();
-  const company = String(fd.get('company') ?? '').trim().slice(0, 200);
-  const role = String(fd.get('role') ?? '').trim().slice(0, 200);
-  const jd = String(fd.get('jd') ?? '').trim().slice(0, 40000);
-  if (!company || !role) throw new Error('Enter the company and job title');
-  const jobId = await tx('user', async (c) => {
-    const { id } = await upsertJob(c, { company, role, location: null, jd_text: jd || null, apply_url: null, source: 'manual' });
-    if (jd) await c.query('update jobs set jd_text = $2 where id = $1', [id, jd]);
-    return id as string;
-  });
-  const id = await queueBuild(jobId, (fd.get('template') as string) || null);
-  revalidatePath('/resumes');
-  redirect(`/resumes?build=${id}`);
+  revalidatePath('/resume');
+  redirect(`/resume?build=${id}`);
 }

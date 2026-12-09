@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { ago, STATUS_CLS } from '@/lib/format';
+import { ago, STATUS_CLS, statusLabel } from '@/lib/format';
+import { CompanyAvatar, PageHeader } from './ui';
 
 export default async function Dashboard() {
   await requireAuth();
@@ -21,44 +22,61 @@ export default async function Dashboard() {
       from jobs`);
   const { rows: waiting } = await db().query(`
     select a.id, a.status, a.updated_at, j.company, j.role, j.fit_score from applications a join jobs j on j.id = a.job_id
-     where a.status in ('dry_run_ok','needs_input','submit_failed','approved') order by a.status = 'dry_run_ok' desc, a.updated_at desc limit 20`);
-  const { rows: health } = await db().query(`
-    select s.id, s.label, s.last_ingested,
-      (select error from ingest_runs r where r.source = s.id order by started_at desc limit 1) as last_error,
-      (select count(*)::int from jobs where s.id = any(all_sources) and first_seen_anywhere > now() - interval '24 hours') as new24
-      from sources s where s.enabled order by s.default_tier, s.id`);
+     where a.status in ('dry_run_ok','needs_input','submit_failed') order by a.status = 'dry_run_ok' desc, a.updated_at desc limit 20`);
+  const { rows: [picks] } = await db().query(`select count(*)::int as n from daily_picks where day = (select max(day) from daily_picks)`);
   const heardPct = k.applied ? Math.round((100 * k.heard) / k.applied) : 0;
-  const tiles = [
-    ['Applied', k.applied], ['Heard back', `${k.heard} (${heardPct}%)`], ['OAs', k.oas], ['Interviews', k.interviews], ['Offers', k.offers],
-    ['Awaiting you', `${k.review} review · ${k.input} input`],
+  const stats: [string, string | number, string][] = [
+    ['Applied', k.applied, '/applications?stage=applied'], ['Heard back', k.applied ? `${k.heard} · ${heardPct}%` : k.heard, '/applications?stage=interviewing'],
+    ['Online assessments', k.oas, '/applications?status=oa'], ['Interviews', k.interviews, '/applications?status=interviewing'], ['Offers', k.offers, '/applications?stage=offer'],
+  ];
+  const next: [string, string, string][] = [
+    ['/jobs', `${j.new24} new ${j.new24 === 1 ? 'job' : 'jobs'} today`, `${j.open} open roles to browse`],
+    ['/picks', 'Today\'s top picks', picks?.n ? `${picks.n} ranked matches` : 'Ranked matches with fit scores'],
+    ['/resume', 'Tailor a resume', 'Paste a job description, get a PDF'],
   ];
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {tiles.map(([label, v]) => (
-          <div key={label as string} className="card"><div className="text-xs text-zinc-500">{label}</div><div className="mt-1 text-xl font-semibold">{v}</div></div>
-        ))}
-      </div>
-      <p className="text-sm text-zinc-500">{j.open} open roles tracked · {j.new24} new in the last 24h · {k.preparing} packets in progress · {k.queued} approved and queued to submit · <Link className="underline" href="/jobs">Browse jobs →</Link></p>
+    <div className="space-y-8">
+      <PageHeader title="Home" subtitle={`${k.preparing} being prepared · ${k.queued} approved and waiting to submit`} />
 
-      <section className="card">
-        <h2 className="mb-2 font-semibold">Awaiting you</h2>
-        {waiting.length === 0 ? <p className="text-sm text-zinc-500">Nothing to review. Shortlist some jobs and packets will show up here after their dry run.</p> : (
-          <table className="w-full text-sm"><tbody>
+      <section>
+        <h2 className="section-title mb-2">Needs you {waiting.length > 0 && <span className="count ml-1">{waiting.length}</span>}</h2>
+        {waiting.length === 0 ? (
+          <div className="panel p-8 text-center">
+            <p className="font-medium">You're all caught up</p>
+            <p className="subtle mt-1">Shortlist a few jobs. Each one shows up here after its dry run, ready for you to approve.</p>
+            <Link href="/jobs" className="btn-primary mt-4">Browse jobs</Link>
+          </div>
+        ) : (
+          <div className="panel divide">
             {waiting.map((w) => (
-              <tr key={w.id} className="border-t border-zinc-100 dark:border-zinc-800">
-                <td><Link className="font-medium underline" href={`/review/${w.id}`}>{w.company}</Link> · {w.role}</td>
-                <td><span className={`badge ${STATUS_CLS[w.status] ?? ''}`}>{w.status.replace(/_/g, ' ')}</span></td>
-                <td className="text-zinc-500">fit {w.fit_score ?? '—'}</td><td className="text-zinc-500">{ago(w.updated_at)}</td>
-              </tr>))}
-          </tbody></table>)}
+              <Link key={w.id} href={`/review/${w.id}`} className="row">
+                <CompanyAvatar name={w.company} size="h-8 w-8 text-xs" />
+                <div className="min-w-0 flex-1"><div className="truncate font-medium">{w.role}</div><div className="text-sm text-zinc-500">{w.company}</div></div>
+                <span className={`badge ${STATUS_CLS[w.status] ?? ''}`}>{statusLabel(w.status)}</span>
+                <span className="hidden w-16 text-right text-sm text-zinc-500 sm:block">{ago(w.updated_at)}</span>
+                <span className="text-zinc-300">›</span>
+              </Link>))}
+          </div>)}
       </section>
 
-      <section className="card">
-        <h2 className="mb-2 font-semibold">Sources health</h2>
-        <table className="w-full text-sm"><thead><tr><th>Source</th><th>Last success</th><th>New (24h)</th><th>Last error</th></tr></thead><tbody>
-          {health.map((h) => (<tr key={h.id}><td>{h.label}</td><td>{ago(h.last_ingested)}</td><td>{h.new24}</td><td className="text-red-600">{h.last_error ?? ''}</td></tr>))}
-        </tbody></table>
+      <section>
+        <h2 className="section-title mb-2">Your search</h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {stats.map(([label, v, href]) => (
+            <Link key={label} href={href} className="panel p-4 hover:border-zinc-300 dark:hover:border-zinc-700">
+              <div className="text-2xl font-semibold tracking-tight">{v}</div><div className="mt-0.5 text-xs text-zinc-500">{label}</div>
+            </Link>))}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="section-title mb-2">Next steps</h2>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {next.map(([href, title, sub]) => (
+            <Link key={href} href={href} className="panel flex items-center justify-between p-4 hover:border-zinc-300 dark:hover:border-zinc-700">
+              <div><div className="font-medium">{title}</div><div className="text-sm text-zinc-500">{sub}</div></div><span className="text-zinc-300">›</span>
+            </Link>))}
+        </div>
       </section>
     </div>
   );
