@@ -12,6 +12,7 @@ import { fitResume } from './packet/onepage.ts';
 import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
 import { keywordAudit, packetResume } from './packet/resume-source.ts';
 import { putFile } from './storage.ts';
+import { defaultTemplate, loadTemplate, tailorNote, tailorProject } from './templates/run.ts';
 
 export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser; compileTex?: (tex: string) => Promise<Buffer> }
 
@@ -35,9 +36,22 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   // Both paths also save an Overleaf-ready .tex next to the PDF.
   let resumePath: string, resumeTexPath: string, pdf: Buffer, resumeText: string | undefined;
   let resumeNote: string | null = null;
+  let resumeZipPath: string | null = null;
   const extraTerms: string[] = [];
-  const compiler = await loadCompiler(profile.links?.portfolio);
-  if (compiler) {
+  // 1) Your default Overleaf template (Resumes page), duplicated and tailored to this job.
+  const template = process.env.LATEX_COMPILER === 'off' ? null : await defaultTemplate();
+  const fromTemplate = template && await tailorProject(await loadTemplate(template), template.main_file, a,
+    { profile, rewrites: p.tailored_bullets })
+    .catch((e: any) => { p.warnings.push(`Overleaf template "${template.name}" failed (${e?.message ?? e}); used the built-in resume instead.`); return null; });
+  const compiler = fromTemplate ? null : await loadCompiler(profile.links?.portfolio);
+  if (fromTemplate) {
+    pdf = fromTemplate.pdf;
+    resumeText = fromTemplate.tex;
+    resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, fromTemplate.tex);
+    resumeZipPath = await putFile(`resumes/${appId}/v${v}-overleaf.zip`, fromTemplate.zip);
+    p.warnings.push(...fromTemplate.warnings);
+    resumeNote = tailorNote(template.name, fromTemplate);
+  } else if (compiler) {
     const r = await buildLatexResume(compiler, a);
     pdf = r.pdf;
     resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, r.tex);
@@ -76,10 +90,10 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   await tx('system', async (c) => {
     await c.query(
       `insert into packets (application_id, version, fit_summary, tailored_bullets, cover_letter, answers, field_values,
-         needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+         needs_input, resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path, resume_zip_path)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [appId, v, p.fit_summary.join('\n'), JSON.stringify(p.tailored_bullets), p.cover_letter, p.answers, p.field_values,
-       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, { ...p.contacts, keyword_audit: audit }, resumeNote ?? p.resume_choice, resumeTexPath]);
+       JSON.stringify([...p.needs_input, ...p.warnings.map((w) => `Warning: ${w}`)]), resumePath, coverPath, { ...p.contacts, keyword_audit: audit }, resumeNote ?? p.resume_choice, resumeTexPath, resumeZipPath]);
     await c.query(`update jobs set fit_score=$2 where id=$1`, [a.job_id, p.fit_score]);
     // A manual-application packet goes straight to review; nothing is filled or submitted for it.
     await c.query(`update applications set status = case when submitted_at is null then $2::app_status else status end,

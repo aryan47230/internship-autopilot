@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { OpenInOverleaf } from '../../resumes/overleaf';
 import { notFound } from 'next/navigation';
 import { requireAuth } from '@/lib/auth';
 import { approve, requestContactSearch, saveEdits, setStatus } from '@/lib/actions';
@@ -72,7 +73,8 @@ export default async function Review({ params }: { params: Promise<{ id: string 
         <section className="card space-y-2">
           <h2 className="font-semibold">{a.packet_only ? 'Tailored resume' : 'Resume that will be uploaded'}</h2>
           {p.resume_pdf_path && <a className="mr-3 text-sm underline" href={fileUrl(p.resume_pdf_path)} download="resume.pdf">Download PDF</a>}
-          {p.resume_tex_path && <a className="text-sm underline" href={fileUrl(p.resume_tex_path)} download="resume.tex">Download Overleaf source</a>}
+          {p.resume_tex_path && <a className="mr-3 text-sm underline" href={fileUrl(p.resume_tex_path)} download="resume.tex">Download Overleaf source</a>}
+          <OpenInOverleaf zipPath={p.resume_zip_path} texPath={p.resume_tex_path} className="text-sm underline" />
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
           {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice}</p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>

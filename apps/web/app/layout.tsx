@@ -20,7 +20,7 @@ async function Header() {
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
         <Link href="/" className="font-bold">🎯 Internship Autopilot</Link>
         <nav className="flex gap-3 text-sm">
-          <Link href="/picks">Picks</Link><Link href="/jobs">Jobs</Link><Link href="/applications">Applications</Link><Link href="/contacts">Contacts</Link>
+          <Link href="/picks">Picks</Link><Link href="/jobs">Jobs</Link><Link href="/applications">Applications</Link><Link href="/resumes">Resumes</Link><Link href="/contacts">Contacts</Link>
           <Link href="/profile">Profile</Link><Link href="/settings">Settings</Link>
         </nav>
         <div className="ml-auto flex items-center gap-3 text-xs">

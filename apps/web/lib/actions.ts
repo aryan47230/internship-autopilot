@@ -71,14 +71,14 @@ export async function saveEdits(appId: string, fd: FormData) {
   await tx('user', async (c) => {
     await c.query(
       `insert into packets (application_id, version, fit_summary, tailored_bullets, cover_letter, answers, field_values, needs_input,
-                            resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+                            resume_pdf_path, cover_letter_pdf_path, contacts, resume_choice, resume_tex_path, resume_zip_path)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [appId, p.version + 1, p.fit_summary, JSON.stringify(p.tailored_bullets), cover, answers, p.field_values,
        JSON.stringify([
          ...Object.entries(answers).filter(([, a]) => /\[NEEDS INPUT/i.test(a)).map(([q]) => q),
          ...(p.needs_input ?? []).filter((n: string) => n.startsWith('Warning')),
        ]),
-       p.resume_pdf_path, cover === p.cover_letter ? p.cover_letter_pdf_path : null, p.contacts, p.resume_choice, p.resume_tex_path]);
+       p.resume_pdf_path, cover === p.cover_letter ? p.cover_letter_pdf_path : null, p.contacts, p.resume_choice, p.resume_tex_path, p.resume_zip_path]);
     await c.query(`update applications set status = case when submitted_at is not null then status when packet_only then 'ready_for_review'::app_status else 'packet_drafted'::app_status end, packet_edited_at = now(), approved_at = null where id = $1`, [appId]);
     for (const [q, a] of remember) {
       await c.query(`insert into saved_answers (question_key, question, answer) values ($1, $2, $3)

@@ -139,6 +139,16 @@ It is always exactly one page and fills it:
 - Only your own lines are used (or an AI rewrite of one of your own bullets). Optional Profile fields: `skills.groups` (labeled skill rows like "Digital Design: ..."), `education[].location` and `education[].start`.
 - The review page shows the PDF and the Overleaf `.tex`. CLI: `npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme`.
 
+### Your Overleaf resumes as templates (Resumes page)
+Open **Resumes** in the top bar and add the resumes you already have in Overleaf. Each one becomes a template:
+
+- **Upload** (any Overleaf plan): in Overleaf open the resume → **Menu → Download → Source**, then upload the .zip. You can pick several at once.
+- **Link with Git** (Overleaf premium): paste project links, one per line, and a Git token from Overleaf → Account Settings → Git integration (or put it in `OVERLEAF_GIT_TOKEN`). The app clones a read-only copy and never pushes. With the token in `.env`, ↻ pulls the latest version.
+
+Press **Tailor resume** on any job (or paste a job description on the Resumes page). The worker copies the template and keeps your layout, fonts and macros. In Experience / Projects / Research / Leadership sections it moves the bullets that best match the job to the top of each list, then leaves out the least relevant bullets until the resume fits on one page. Every list keeps at least one bullet. Skills, Education and the rest stay exactly as written, and no new lines are added. If the job's packet has AI rewrites of your Profile bullets, a rewrite replaces a bullet only when its original matches that bullet word for word. Then it compiles the PDF. **Open in Overleaf** sends the tailored copy to Overleaf as a *new* project, and **Source .zip** downloads it. Your original Overleaf projects are never changed.
+
+The default template is also used for every packet's resume. It takes priority over the portfolio compiler and the built-in resume, and if it fails the packet falls back to them with a warning. Bullets are found as `\item ...` in itemize lists and as one-argument bullet macros like `\resumeItem{...}`, including in files pulled in with `\input{...}`. XeLaTeX/LuaLaTeX projects are detected from `fontspec` or a `% !TEX program` line. Compiling uses the same `LATEX_COMPILER` setting as above. With `local`, the app runs `latexmk` when it is installed and otherwise runs the engine twice.
+
 ### Recruiters and hiring managers (Contacts page)
 Press **Find recruiters and hiring managers** on an application, or search any company on **Contacts**. Sources:
 

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requireAuth } from '@/lib/auth';
 import { addJobPacket, addManualUrl, triage } from '@/lib/actions';
+import { tailorResume } from '@/lib/resume-actions';
 import { db } from '@/lib/db';
 import { ago, compDot, TIER_BADGE } from '@/lib/format';
 import { BEST_MATCH_SQL, SORT_WEIGHTS_LATERAL } from '@autopilot/core/quality';
@@ -128,6 +129,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
             </div>
             <div className="flex items-center gap-2">
               {j.apply_url && <a className="btn" href={j.apply_url} target="_blank" rel="noreferrer noopener">Open ↗</a>}
+              <form action={tailorResume.bind(null, j.id)}><button className="btn" title="Copy your Overleaf resume and tailor it to this job (one page, PDF)">Tailor resume</button></form>
               {j.app_id && !['new', 'skipped'].includes(j.app_status) ? (
                 <Link className="btn" href={`/review/${j.app_id}`}>{j.app_status.replace(/_/g, ' ')} →</Link>
               ) : (<>

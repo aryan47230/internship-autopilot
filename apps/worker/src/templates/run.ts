@@ -1,0 +1,155 @@
+/**
+ * Resume templates from Overleaf (Resumes page).
+ *  - runPendingTemplates: reads uploaded Overleaf ZIPs and clones Git-linked projects (read-only)
+ *    into STORAGE_DIR/templates/<id>/.
+ *  - runPendingBuilds: "Tailor resume" on a job → duplicate the template, tailor it, compile the PDF,
+ *    and save an Overleaf ZIP you can open as a NEW Overleaf project.
+ * Your Overleaf projects themselves are never changed.
+ */
+import { rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { db, type Profile } from '@autopilot/core';
+import { absPath, putFile } from '../storage.ts';
+import {
+  cloneOverleaf, compileWithPages, findMainFile, pickEngine, readDir, readProjectZip, writeDir, zipFiles, type Files,
+} from './project.ts';
+import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
+
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+
+/** .tex files the main file pulls in with \input / \include / \subfile (one level deep is enough for resumes). */
+function includedTex(files: Files, main: string): string[] {
+  const src = files.get(main)!.toString('utf8');
+  const dir = main.includes('/') ? main.slice(0, main.lastIndexOf('/') + 1) : '';
+  const out = new Set<string>([main]);
+  for (const m of src.matchAll(/^[^%\n]*?\\(?:input|include|subfile)\s*\{([^}]+)\}/gm)) {
+    const name = m[1].trim().replace(/^\.\//, '');
+    for (const cand of [name, `${name}.tex`, `${dir}${name}`, `${dir}${name}.tex`]) if (files.has(cand)) { out.add(cand); break; }
+  }
+  return [...out].filter((f) => /\.tex$/i.test(f));
+}
+
+export interface TailoredProject {
+  files: Files; main: string; pdf: Buffer; zip: Buffer; tex: string;
+  bullets: number; reordered: number; rewritten: number; dropped: number; compiles: number; warnings: string[];
+}
+
+/**
+ * Duplicates the template's files, tailors every included .tex to the job and fits one page.
+ * `compile` is injectable for tests.
+ */
+export async function tailorProject(template: Files, main: string, job: TailorJob,
+  opts: { profile?: Profile | null; rewrites?: { original: string; tailored: string }[];
+    compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }> } = {}): Promise<TailoredProject> {
+  const p = opts.profile;
+  const vocab = p ? [...(p.skills?.languages ?? []), ...(p.skills?.frameworks ?? []), ...(p.skills?.tools ?? []),
+    ...(p.skills?.groups ?? []).flatMap((g) => g.items)] : [];
+  const plans: { file: string; src: string; plan: TailorPlan }[] = includedTex(template, main).map((file) => {
+    const src = template.get(file)!.toString('utf8');
+    return { file, src, plan: planTailoring(src, job, { file, vocab, rewrites: opts.rewrites }) };
+  });
+  const ranks = new Map(plans.flatMap((x) => [...x.plan.ranks]));
+  const optional = [...ranks.keys()].sort((a, b) => ranks.get(a)! - ranks.get(b)!);
+  const header = `% Tailored to ${job.company.replace(/[\r\n]/g, ' ')}: ${job.role.replace(/[\r\n]/g, ' ')} by Internship Autopilot.\n`
+    + '% A copy of your template; your original Overleaf project was not changed.\n';
+  const render = (drop: Set<string>): Files => {
+    const files: Files = new Map(template); // the duplicate
+    for (const x of plans) {
+      let out = renderTailored(x.src, x.plan, drop);
+      if (x.file === main) out = header + out;
+      files.set(x.file, Buffer.from(out, 'utf8'));
+    }
+    return files;
+  };
+  const compile = opts.compile ?? compileWithPages;
+  const fit = await fitOnePage(optional, render, (files) => compile(files, main));
+  const bullets = plans.reduce((a, x) => a + x.plan.groups.reduce((b, g) => b + g.bullets.filter((u) => u.tailorable).length, 0), 0);
+  const reordered = plans.reduce((a, x) => a + x.plan.order.filter((o, i) => o.some((b, k) => b !== x.plan.groups[i].bullets[k])).length, 0);
+  const rewritten = plans.reduce((a, x) => a + x.plan.rewrite.size, 0);
+  const warnings = [...fit.warnings];
+  if (!bullets) warnings.push('No bullets under Experience or Projects headings were found, so the template was compiled as it is.');
+  return {
+    files: fit.out, main, pdf: fit.pdf, zip: zipFiles(fit.out), tex: fit.out.get(main)!.toString('utf8'),
+    bullets, reordered, rewritten, dropped: fit.dropped.length, compiles: fit.compiles, warnings,
+  };
+}
+
+export function tailorNote(name: string, t: TailoredProject) {
+  return `Your Overleaf template "${name}": ${t.reordered} list(s) reordered for the job`
+    + `${t.rewritten ? `, ${t.rewritten} bullet(s) rewritten` : ''}`
+    + `${t.dropped ? `, left out ${t.dropped} least-relevant bullet(s) to fit one page` : ', nothing left out'}`;
+}
+
+export async function loadTemplate(t: { dir: string }): Promise<Files> {
+  return readDir(absPath(t.dir));
+}
+
+/** The default template, if you've imported one and it's ready. */
+export async function defaultTemplate() {
+  const { rows: [t] } = await db().query(
+    `select * from resume_templates where status = 'ready' order by is_default desc, created_at limit 1`);
+  return t ?? null;
+}
+
+export async function runPendingTemplates(): Promise<number> {
+  const { rows } = await db().query(`select * from resume_templates where status = 'pending' order by created_at limit 5`);
+  for (const t of rows) {
+    try {
+      let files: Files;
+      if (t.source === 'zip') files = readProjectZip(await readFile(absPath(t.upload_path)));
+      else {
+        const token = t.git_token || process.env.OVERLEAF_GIT_TOKEN;
+        if (!token) throw new Error('Add an Overleaf Git token (Resumes page, or OVERLEAF_GIT_TOKEN in .env)');
+        files = await cloneOverleaf(t.overleaf_project_id, token);
+      }
+      const main = findMainFile(files);
+      const src = files.get(main)!.toString('utf8');
+      const dir = `templates/${t.id}`;
+      await rm(absPath(dir), { recursive: true, force: true });
+      await writeDir(absPath(dir), files);
+      const bullets = includedTex(files, main).reduce((a, f) => a + planTailoring(files.get(f)!.toString('utf8'), { company: '', role: '' }, { file: f })
+        .groups.reduce((b, g) => b + g.bullets.filter((u) => u.tailorable).length, 0), 0);
+      const title = /\\(?:name|author)\s*\{([^}]{2,80})\}/.exec(src)?.[1];
+      await db().query(
+        `update resume_templates set status = 'ready', error = null, dir = $2, main_file = $3, engine = $4, bullets = $5,
+           git_token = null, upload_path = null, name = case when name = '' then $6 else name end,
+           is_default = not exists (select 1 from resume_templates where is_default and id <> $1), updated_at = now()
+         where id = $1`, [t.id, dir, main, pickEngine(src), bullets, title ?? main]);
+      if (t.upload_path) await rm(absPath(t.upload_path), { force: true });
+      log('template ready', t.id, main, `${files.size} files`, `${bullets} bullets`);
+    } catch (e: any) {
+      await db().query(`update resume_templates set status = 'failed', error = $2, git_token = null, updated_at = now() where id = $1`,
+        [t.id, String(e?.message ?? e).slice(0, 500)]);
+    }
+  }
+  return rows.length;
+}
+
+export async function runPendingBuilds(compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>): Promise<number> {
+  const { rows } = await db().query(
+    `select b.id, b.job_id, t.id as template_id, t.name, t.dir, t.main_file, t.status as t_status, j.company, j.role, j.jd_text
+       from resume_builds b join jobs j on j.id = b.job_id left join resume_templates t on t.id = b.template_id
+      where b.status = 'queued' order by b.created_at limit 3`);
+  if (!rows.length) return 0;
+  const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
+  for (const b of rows) {
+    try {
+      if (!b.template_id || b.t_status !== 'ready') throw new Error('Template is missing or not ready');
+      // AI rewrites of your Profile bullets from this job's latest packet, if there is one.
+      const { rows: [pk] } = await db().query(
+        `select p.tailored_bullets from packets p join applications a on a.id = p.application_id
+          where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
+      const t = await tailorProject(await loadTemplate(b), b.main_file, b,
+        { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile });
+      const base = `resumes/builds/${b.id}`;
+      await db().query(
+        `update resume_builds set status = 'done', pdf_path = $2, tex_path = $3, zip_path = $4, note = $5, warnings = $6, finished_at = now() where id = $1`,
+        [b.id, await putFile(`${base}/resume.pdf`, t.pdf), await putFile(`${base}/${b.main_file.split('/').pop()}`, t.tex),
+         await putFile(`${base}/overleaf.zip`, t.zip), tailorNote(b.name, t), JSON.stringify(t.warnings)]);
+      log('resume built', b.id, b.company, b.role);
+    } catch (e: any) {
+      await db().query(`update resume_builds set status = 'failed', error = $2, finished_at = now() where id = $1`, [b.id, String(e?.message ?? e).slice(0, 800)]);
+    }
+  }
+  return rows.length;
+}

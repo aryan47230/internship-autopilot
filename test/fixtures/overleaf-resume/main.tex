@@ -1,0 +1,67 @@
+%-------------------------
+% A resume in the common "resumeItem" style, used to test Overleaf templates.
+%-------------------------
+\documentclass[letterpaper,11pt]{article}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\addtolength{\oddsidemargin}{-0.5in}
+\addtolength{\textwidth}{1in}
+\addtolength{\topmargin}{-.5in}
+\addtolength{\textheight}{1.0in}
+\raggedright
+\titleformat{\section}{\vspace{-4pt}\scshape\raggedright\large}{}{0em}{}[\titlerule \vspace{-5pt}]
+
+\newcommand{\resumeItem}[1]{\item\small{{#1 \vspace{-2pt}}}}
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & #2 \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+\renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+
+\begin{document}
+\begin{center}
+  \textbf{\Huge \scshape Alex Rivera} \\ \vspace{1pt}
+  \small 555-0100 $|$ \href{mailto:alex@example.edu}{alex@example.edu} $|$ \href{https://github.com/alex}{github.com/alex}
+\end{center}
+
+\section{Education}
+  \resumeSubHeadingListStart
+    \resumeSubheading{State University}{Urbana, IL}{B.S. Computer Engineering}{Aug. 2024 -- May 2028}
+  \resumeSubHeadingListEnd
+
+\section{Experience}
+  \resumeSubHeadingListStart
+    \resumeSubheading{Undergraduate Research Assistant}{Jan 2026 -- Present}{Systems Lab}{Urbana, IL}
+      \resumeItemListStart
+        \resumeItem{Organized weekly reading group meetings and wrote meeting notes for 12 members}
+        \resumeItem{Built a Python tool that parses 2 GB of FPGA timing reports into dashboards}
+        \resumeItem{Wrote SystemVerilog testbenches for a RISC-V pipeline, catching 9 hazard bugs}
+      \resumeItemListEnd
+    \resumeSubheading{Software Intern}{May 2025 -- Aug 2025}{Acme Corp}{Chicago, IL}
+      \resumeItemListStart
+        \resumeItem{Designed React dashboards used by 40 support agents to triage tickets}
+        \resumeItem{Reduced Postgres query latency by 35\% by adding covering indexes}
+      \resumeItemListEnd
+  \resumeSubHeadingListEnd
+
+\input{projects}
+
+\section{Technical Skills}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+     \textbf{Languages}{: Python, C++, SystemVerilog, SQL} \\
+     \textbf{Tools}{: Git, Vivado, Docker}
+    }}
+ \end{itemize}
+\end{document}
