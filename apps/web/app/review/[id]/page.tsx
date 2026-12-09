@@ -7,6 +7,7 @@ import { STATUS_CLS, statusLabel, TIER_BADGE } from '@/lib/format';
 import { CompanyAvatar } from '../../ui';
 import { CopyButton } from './copy';
 import { OpenInOverleaf } from '../../resume/overleaf';
+import { ApproveButton, OverleafButton } from '../../resume/approve-button';
 
 const fileUrl = (p: string) => `/api/file?path=${encodeURIComponent(p)}`;
 
@@ -44,9 +45,11 @@ export default async function Review({ params }: { params: Promise<{ id: string 
           {a.notes && <pre className="mt-2 whitespace-pre-wrap rounded bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">{a.notes}</pre>}
         </div>
         <div className="flex flex-col items-end gap-2">
+          {/* The approved resume goes to Overleaf as a new project, from the approve click itself. */}
+          {p && <OpenInOverleaf id="overleaf-on-approve" hidden zipPath={p.resume_zip_path} texPath={p.resume_tex_path} name={`${a.company} - ${a.role} resume`} />}
           {dryOk && (
-            <form action={approve.bind(null, id)}>
-              <button className="btn-primary px-5 py-2 text-base">Approve &amp; apply</button>
+            <form action={approve.bind(null, id)} className="flex flex-col items-end">
+              <ApproveButton overleafFormId={p?.resume_tex_path || p?.resume_zip_path ? 'overleaf-on-approve' : null} className="btn-primary px-5 py-2 text-base">Approve &amp; apply</ApproveButton>
               <p className="mt-1 max-w-56 text-right text-xs text-zinc-500">
                 {s.submissions_paused ? 'Submissions are paused: this will queue until you resume.' : 'Submits within about a minute, exactly as shown below.'}
               </p>
@@ -55,7 +58,8 @@ export default async function Review({ params }: { params: Promise<{ id: string 
           {a.status === 'submitted' && a.confirmation_proof && <a className="underline text-sm" href={fileUrl(a.confirmation_proof)} target="_blank">Submitted ✓ View proof</a>}
           <div className="flex gap-2">
             {a.apply_url && <a className="btn" href={a.apply_url} target="_blank" rel="noreferrer noopener">Open posting ↗</a>}
-            {!['submitted', 'submitting'].includes(a.status) && <form action={setStatus.bind(null, id, 'submitted')}><button className="btn" title="Mark as applied by hand">I applied myself</button></form>}
+            {!['submitted', 'submitting'].includes(a.status) && <form action={setStatus.bind(null, id, 'submitted')}>
+              <ApproveButton overleafFormId={!dryOk && (p?.resume_tex_path || p?.resume_zip_path) ? 'overleaf-on-approve' : null} className="btn" title="Mark as applied by hand">I applied myself</ApproveButton></form>}
             {!['submitted', 'skipped'].includes(a.status) && <form action={setStatus.bind(null, id, 'skipped')}><button className="btn">Skip</button></form>}
           </div>
         </div>
@@ -79,7 +83,7 @@ export default async function Review({ params }: { params: Promise<{ id: string 
           <h2 className="section-title">{a.packet_only ? 'Tailored resume' : 'Resume that will be uploaded'}</h2>
           {p.resume_pdf_path && <a className="btn mr-2" href={fileUrl(p.resume_pdf_path)} download="resume.pdf">Download PDF</a>}
           {p.resume_tex_path && <a className="btn" href={fileUrl(p.resume_tex_path)} download="resume.tex">Overleaf source (.tex)</a>}
-          <OpenInOverleaf zipPath={p.resume_zip_path} texPath={p.resume_tex_path} />
+          {(p.resume_zip_path || p.resume_tex_path) && <OverleafButton formId="overleaf-on-approve" />}
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
           {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice}</p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>
