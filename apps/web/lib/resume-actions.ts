@@ -134,3 +134,38 @@ export async function usePastedReply(buildId: string, fd: FormData) {
   revalidatePath('/resume');
   redirect(`/resume?build=${b.id}`);
 }
+
+/** Deletes tailored resumes (rows and their files under storage/resumes/builds/<id>/). */
+async function deleteBuilds(ids: string[]) {
+  if (!ids.length) return;
+  const root = resolve(join(storageRoot(), 'resumes', 'builds'));
+  await db().query(`delete from resume_builds where id = any($1::uuid[])`, [ids]);
+  for (const id of ids) {
+    const dir = resolve(join(root, id));
+    if (dir.startsWith(root + sep) && /^[0-9a-f-]{36}$/i.test(id)) await rm(dir, { recursive: true, force: true });
+    // A retry pasted from Claude chat reuses its parent's prompt file: forget it (the page offers to make a new one).
+    await db().query(`update resume_builds set prompt_path = null where prompt_path like $1`, [`resumes/builds/${id}/%`]);
+  }
+}
+
+/** Trash button on one tailored resume. Your Overleaf projects and application packets are not touched. */
+export async function deleteBuild(id: string) {
+  await requireAuth();
+  await onResumes(() => deleteBuilds([id]));
+}
+
+/**
+ * "Delete unused": failed builds, and every build that isn't the newest finished one for its job.
+ * Keeps one finished resume per job. Application packets keep their own copies.
+ */
+export async function deleteUnusedBuilds() {
+  await requireAuth();
+  await onResumes(async () => {
+    const { rows } = await db().query(`
+      select id from resume_builds b
+       where b.status = 'failed'
+          or (b.status = 'done' and exists (select 1 from resume_builds n
+                where n.job_id = b.job_id and n.status = 'done' and n.created_at > b.created_at))`);
+    await deleteBuilds(rows.map((r) => r.id));
+  });
+}
