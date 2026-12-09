@@ -62,7 +62,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
             </div>
             {b.status === 'done' && <div className="flex flex-wrap gap-1.5">
               <a className="btn-primary" href={fileUrl(b.pdf_path)} download={`${b.company} resume.pdf`}>Download PDF</a>
-              <OpenInOverleaf zipPath={b.zip_path} engine={b.engine} />
+              <OpenInOverleaf zipPath={b.zip_path} engine={b.engine} name={`${b.company} - ${b.role} resume`} />
               <a className="btn" href={fileUrl(b.zip_path)} download={`${b.company} resume (Overleaf).zip`}>Source .zip</a>
             </div>}
           </div>
