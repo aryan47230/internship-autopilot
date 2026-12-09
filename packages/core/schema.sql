@@ -292,3 +292,36 @@ create table if not exists inbox_messages (
   received_at timestamptz,
   recorded_at timestamptz not null default now()
 );
+
+-- Resume templates: your own LaTeX resumes copied from Overleaf (source ZIP or read-only Git clone).
+-- The app only keeps a copy under STORAGE_DIR/templates/<id>/; your Overleaf projects are never changed.
+create table if not exists resume_templates (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  source text not null,                -- 'zip' | 'git'
+  overleaf_project_id text,            -- for Git imports (and "Refresh from Overleaf")
+  status text not null default 'pending',   -- pending | ready | failed
+  error text,
+  upload_path text,                    -- uploaded ZIP waiting to be read by the worker
+  git_token text,                      -- one-time Git token from the import form; cleared once used
+  dir text,                            -- storage-relative folder with the project's files
+  main_file text,
+  engine text,
+  bullets int,                         -- bullets found that can be reordered / left out
+  is_default boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+-- One tailored resume: a duplicate of a template, filled in for one job, compiled to PDF.
+create table if not exists resume_builds (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null references jobs(id) on delete cascade,
+  template_id uuid references resume_templates(id) on delete set null,
+  status text not null default 'queued',    -- queued | done | failed
+  pdf_path text, tex_path text, zip_path text,
+  note text, warnings jsonb not null default '[]'::jsonb, error text,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create index if not exists resume_builds_job on resume_builds (job_id, created_at desc);
+alter table packets add column if not exists resume_zip_path text;   -- Overleaf project ZIP of the tailored resume

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { triage } from '@/lib/actions';
+import { tailorResume } from '@/lib/resume-actions';
 import { avatarCls, fitCls, initials, statusLabel } from '@/lib/format';
 
 export function CompanyAvatar({ name, size = 'h-10 w-10 text-sm' }: { name: string | null; size?: string }) {
@@ -54,6 +55,7 @@ export function JobActions({ jobId, appId, appStatus, applyUrl }: { jobId: strin
   return (
     <div className="flex shrink-0 items-center gap-1.5">
       {applyUrl && <a className="btn-ghost" href={applyUrl} target="_blank" rel="noreferrer noopener" title="Open the posting">View ↗</a>}
+      <form action={tailorResume.bind(null, jobId)}><button className="btn-ghost" title="Copy your Overleaf resume and tailor it to this job (one page, PDF)">Tailor resume</button></form>
       {appId && appStatus && !['new', 'skipped'].includes(appStatus) ? (
         <Link className="btn" href={`/review/${appId}`}>{statusLabel(appStatus)} →</Link>
       ) : (<>

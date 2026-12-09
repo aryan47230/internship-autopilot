@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { STATUS_CLS, statusLabel, TIER_BADGE } from '@/lib/format';
 import { CompanyAvatar } from '../../ui';
 import { CopyButton } from './copy';
+import { OpenInOverleaf } from '../../resume/overleaf';
 
 const fileUrl = (p: string) => `/api/file?path=${encodeURIComponent(p)}`;
 
@@ -78,6 +79,7 @@ export default async function Review({ params }: { params: Promise<{ id: string 
           <h2 className="section-title">{a.packet_only ? 'Tailored resume' : 'Resume that will be uploaded'}</h2>
           {p.resume_pdf_path && <a className="btn mr-2" href={fileUrl(p.resume_pdf_path)} download="resume.pdf">Download PDF</a>}
           {p.resume_tex_path && <a className="btn" href={fileUrl(p.resume_tex_path)} download="resume.tex">Overleaf source (.tex)</a>}
+          <OpenInOverleaf zipPath={p.resume_zip_path} texPath={p.resume_tex_path} />
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
           {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice}</p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>

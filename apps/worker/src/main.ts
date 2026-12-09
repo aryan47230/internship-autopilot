@@ -3,6 +3,7 @@
  *  - ingest:  every 2 hours (GitHub lists, SimplifyJobs list, watched ATS boards), then eligibility + weighted fit
  *  - picks:   daily at Settings → Daily picks hour: top new matches, AI review, sheet + email to you
  *  - sweep:   every minute: shortlisted → packet + dry run; approved → submit
+ *  - resumes: every minute: import Overleaf templates, build "Tailor resume" requests
  *  - ghosting: daily: submitted + no response for 30 days → ghosted
  * The web app only writes statuses; this process does all browser + Claude work.
  */
@@ -20,6 +21,7 @@ import { picksDue, runDailyPicks } from './picks/run.ts';
 import { sheetDue, syncSheet } from './sheets/mirror.ts';
 import { runPendingDrafts, runPendingSearches } from './contacts/run.ts';
 import { runPendingImports } from './import/run.ts';
+import { runPendingBuilds, runPendingTemplates } from './templates/run.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -99,7 +101,8 @@ export async function sweep() {
     catch (e: any) { await db().query(`update manual_queue set processed_at = now(), error = $2 where url = $1`, [u.url, String(e?.message ?? e)]); }
   }
   // 1d) Profile imports, contact searches and outreach drafts (drafts only: nothing is ever sent)
-  for (const [name, step] of [['imports', runPendingImports], ['contact searches', runPendingSearches], ['drafts', () => runPendingDrafts()]] as const) {
+  for (const [name, step] of [['imports', runPendingImports], ['contact searches', runPendingSearches], ['drafts', () => runPendingDrafts()],
+      ['resume templates', runPendingTemplates], ['tailored resumes', () => runPendingBuilds()]] as const) {
     try { const n = await step(); if (n) log(name, n); } catch (e: any) { log(`${name} failed`, e?.message); }
   }
   // 2) approved → submit, respecting the random 30–120 s gap
