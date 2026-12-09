@@ -148,8 +148,13 @@ export function competitionLabel(score: number | null): 'low' | 'medium' | 'high
  * The same Best match formula in SQL, for queries that sort many jobs at once (Jobs page, daily picks).
  * Needs `j` = jobs and `w` = (fit, quality, freshness, competition) weights from settings.sort_weights.
  */
-export const BEST_MATCH_SQL = `(w.fit * coalesce(j.fit_score, j.profile_fit, 50) + w.quality * j.quality_score
-  + w.freshness * greatest(0, 100 - extract(epoch from now() - j.first_seen_anywhere) / 86400 * 100 / 30)
+/** When the job was posted: the list's own date when it has one, else when we first saw it anywhere. */
+export const POSTED_AT_SQL = `least(j.first_seen_anywhere, j.date_posted::timestamptz)`;
+/** Fit for sorting: a packet's fit score, else your profile fit with a quarter from how well the job's category suits you. */
+export const SORT_FIT_SQL = `coalesce(j.fit_score, case when j.category_match is null then j.profile_fit
+  else round(0.75 * j.profile_fit + 0.25 * j.category_match) end)`;
+export const BEST_MATCH_SQL = `(w.fit * coalesce(${SORT_FIT_SQL}, 50) + w.quality * j.quality_score
+  + w.freshness * greatest(0, 100 - extract(epoch from now() - ${POSTED_AT_SQL}) / 86400 * 100 / 30)
   + w.competition * (100 - coalesce(j.competition_score, 50)))`;
 export const SORT_WEIGHTS_LATERAL = `lateral (select coalesce((sort_weights->>'fit')::float, 0.35) as fit, coalesce((sort_weights->>'quality')::float, 0.25) as quality,
   coalesce((sort_weights->>'freshness')::float, 0.2) as freshness, coalesce((sort_weights->>'competition')::float, 0.2) as competition from settings) w`;

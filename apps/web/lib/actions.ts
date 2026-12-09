@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { canonicalUrl, upsertJob } from '@autopilot/core';
 import { normalizeQuestion } from '@autopilot/core/profile';
+import { CATEGORIES, categoryInterestFrom } from '@autopilot/core/category';
 import { checkPassword, endSession, requireAuth, startSession } from './auth';
 import { db, tx } from './db';
 
@@ -194,6 +195,7 @@ export async function saveSearch(fd: FormData) {
     exclude_grad_only: fd.get('exclude_grad_only') === 'on',
     no_sponsorship: fd.get('no_sponsorship') === 'hide' ? 'hide' : 'flag',
     citizenship_only: fd.get('citizenship_only') === 'hide' ? 'hide' : 'flag',
+    category_interest: categoryInterestFrom(Object.fromEntries(CATEGORIES.map((c) => [c, fd.get(`cat_${c}`)]))),
   };
   const fit: Record<string, number> = {};
   for (const k of ['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics', 'red_flags']) fit[k] = clampNum(fd.get(`fit_${k}`), 0, 100, 0);
