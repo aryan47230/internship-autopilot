@@ -117,3 +117,20 @@ export async function tailorResume(jobId: string, fd?: FormData) {
   revalidatePath('/resume');
   redirect(`/resume?build=${id}`);
 }
+
+/**
+ * $0 mode: you pasted Claude chat's answer for a build. Queues a new build from the same template;
+ * the worker checks it (no invented numbers, valid LaTeX) and compiles it.
+ */
+export async function usePastedReply(buildId: string, fd: FormData) {
+  await requireAuth();
+  const reply = String(fd.get('reply') ?? '').trim();
+  if (!reply) redirect(`/resume?build=${buildId}&error=${encodeURIComponent("Paste Claude's whole answer first")}`);
+  const { rows: [b] } = await db().query(
+    `insert into resume_builds (job_id, template_id, auto_template, pasted_reply, prompt_path)
+       select job_id, template_id, false, $2, prompt_path from resume_builds where id = $1 and template_id is not null returning id`,
+    [buildId, reply.slice(0, 200000)]);
+  if (!b) redirect(`/resume?error=${encodeURIComponent('That resume or its template was removed. Press Tailor resume on the job again.')}`);
+  revalidatePath('/resume');
+  redirect(`/resume?build=${b.id}`);
+}

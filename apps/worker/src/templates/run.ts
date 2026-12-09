@@ -13,7 +13,9 @@ import { absPath, putFile } from '../storage.ts';
 import {
   cloneOverleaf, compileWithPages, findMainFile, pickEngine, readDir, readProjectZip, writeDir, zipFiles, type Files,
 } from './project.ts';
-import { aiTailor, flattenMain, pickTemplate, resumeModelFromEnv, type ResumeModel } from './ai-tailor.ts';
+import {
+  aiTailor, applyAiBody, chatPrompt, flattenMain, parseChatReply, pickTemplate, resumeAiMode, resumeModelFromEnv, resumePrompt, type ResumeModel,
+} from './ai-tailor.ts';
 import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -75,8 +77,9 @@ export async function tailorProject(template: Files, main: string, job: TailorJo
   };
 }
 
-export function tailorNote(name: string, t: TailoredProject & { ai?: boolean }) {
+export function tailorNote(name: string, t: TailoredProject & { ai?: boolean; chat?: boolean }) {
   const fit = t.dropped ? `, left out ${t.dropped} bullet(s) to fit one page` : '';
+  if (t.chat) return `Claude chat's rewrite of your Overleaf resume "${name}", checked against your own resumes and profile${fit}`;
   if (t.ai) return `Claude tailored your Overleaf resume "${name}" to this job using only your own resumes and profile${fit}`;
   return `Your Overleaf resume "${name}": ${t.reordered} list(s) reordered for the job`
     + `${t.rewritten ? `, ${t.rewritten} bullet(s) rewritten` : ''}`
@@ -121,7 +124,7 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
   compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>; model?: ResumeModel | null;
 }): Promise<TailoredProject & { ai: boolean; changes: string[] }> {
   const { chosen, others } = c;
-  const model = opts.model === undefined ? resumeModelFromEnv() : opts.model;
+  const model = opts.model === undefined ? (resumeAiMode() === 'api' ? resumeModelFromEnv() : null) : opts.model;
   const fallbackWarnings: string[] = [];
   if (model) {
     try {
@@ -133,7 +136,7 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
       log('AI resume failed, using local tailoring', e?.message);
       fallbackWarnings.push(`Claude's version wasn't used (${String(e?.message ?? e).slice(0, 200)}). This one only reorders and trims your template.`);
     }
-  } else fallbackWarnings.push('Without ANTHROPIC_API_KEY the app only reorders and trims your template. Add a key for Claude to pick and rewrite experiences for each job.');
+  } else if (resumeAiMode() === 'off') fallbackWarnings.push('Claude is off (RESUME_AI=off), so the app only reorders and trims your template.');
   const t = await tailorProject(chosen.files, chosen.main_file, job, { profile: opts.profile, rewrites: opts.rewrites, compile: opts.compile });
   return { ...t, warnings: [...fallbackWarnings, ...t.warnings], ai: false, changes: [] };
 }
@@ -175,7 +178,7 @@ export async function runPendingTemplates(): Promise<number> {
 export async function runPendingBuilds(compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>,
   model?: ResumeModel | null): Promise<number> {
   const { rows } = await db().query(
-    `select b.id, b.job_id, b.template_id, b.auto_template, j.company, j.role, j.jd_text
+    `select b.id, b.job_id, b.template_id, b.auto_template, b.pasted_reply, b.prompt_path, j.company, j.role, j.jd_text
        from resume_builds b join jobs j on j.id = b.job_id
       where b.status = 'queued' order by b.created_at limit 3`);
   if (!rows.length) return 0;
@@ -189,15 +192,38 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
       const { rows: [pk] } = await db().query(
         `select p.tailored_bullets from packets p join applications a on a.id = p.application_id
           where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
-      const t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile, model });
+      const others = c.others.map((o) => ({ name: o.name, text: o.text }));
       const base = `resumes/builds/${b.id}`;
+      let t: TailoredProject & { ai: boolean; chat?: boolean; changes: string[] };
+      let promptPath: string | null = b.prompt_path ?? null;
+      if (b.pasted_reply) {
+        // You pasted Claude chat's answer: same checks as the API path, no fallback (you see what was wrong).
+        const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others });
+        let ai;
+        try { ai = applyAiBody(c.chosen.files, c.chosen.main_file, prompt, parseChatReply(b.pasted_reply)); } catch (e: any) {
+          throw new Error(`${String(e?.message ?? e).replace(/^Claude's rewrite was not used/, "Claude's reply wasn't used")}. `
+            + 'Tell Claude what was wrong in the same chat ("only use numbers from the fact bank"), then paste its new answer.');
+        }
+        t = { ...await tailorProject(ai.files, c.chosen.main_file, b, { profile: prof?.data ?? null, keepOrder: true, compile }), ai: true, chat: true, changes: ai.changes };
+      } else {
+        // AI rewrites of your Profile bullets from this job's latest packet, if there is one (local tailoring only).
+        const { rows: [pk] } = await db().query(
+          `select p.tailored_bullets from packets p join applications a on a.id = p.application_id
+            where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
+        t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile, model });
+        // $0 mode: a prompt you can paste into Claude chat for the smart version.
+        if (!t.ai && resumeAiMode() === 'chat') {
+          const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others });
+          promptPath = await putFile(`${base}/claude-prompt.txt`, Buffer.from(chatPrompt(prompt), 'utf8'));
+        }
+      }
       await db().query(
         `update resume_builds set status = 'done', template_id = $7, pdf_path = $2, tex_path = $3, zip_path = $4, note = $5, warnings = $6,
-           changes = $8, finished_at = now() where id = $1`,
+           changes = $8, prompt_path = $9, finished_at = now() where id = $1`,
         [b.id, await putFile(`${base}/resume.pdf`, t.pdf), await putFile(`${base}/${c.chosen.main_file.split('/').pop()}`, t.tex),
          await putFile(`${base}/overleaf.zip`, t.zip), tailorNote(c.chosen.name, t), JSON.stringify(t.warnings), c.chosen.id,
-         JSON.stringify(t.changes)]);
-      log('resume built', b.id, b.company, b.role, c.chosen.name, t.ai ? '(Claude)' : '(local)');
+         JSON.stringify(t.changes), promptPath]);
+      log('resume built', b.id, b.company, b.role, c.chosen.name, t.chat ? '(Claude chat)' : t.ai ? '(Claude)' : '(local)');
     } catch (e: any) {
       await db().query(`update resume_builds set status = 'failed', error = $2, finished_at = now() where id = $1`, [b.id, String(e?.message ?? e).slice(0, 800)]);
     }

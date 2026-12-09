@@ -9,6 +9,7 @@ export function db(): pg.Pool {
     pool = new pg.Pool({
       connectionString: url,
       max: Number(process.env.PG_POOL_MAX ?? 5),
+      connectionTimeoutMillis: 8000, // fail fast (and show why) when the database isn't up
       ssl: /supabase\.(co|com)/.test(url) ? { rejectUnauthorized: false } : undefined,
     });
   }

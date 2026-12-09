@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join, normalize, resolve, sep } from 'node:path';
 import { isAuthed } from '@/lib/auth';
 
-const TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', tex: 'text/plain; charset=utf-8', zip: 'application/zip' };
+const TYPES: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', tex: 'text/plain; charset=utf-8', txt: 'text/plain; charset=utf-8', zip: 'application/zip' };
 
 /** Serves resumes + screenshots from STORAGE_DIR to the signed-in user only. */
 export async function GET(req: Request) {

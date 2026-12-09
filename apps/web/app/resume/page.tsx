@@ -4,9 +4,10 @@ import { addJobPacket } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { ago, STATUS_CLS, statusLabel } from '@/lib/format';
 import {
-  linkOverleafProjects, refreshTemplate, removeTemplate, renameTemplate, setDefaultTemplate, tailorResume, uploadTemplates,
+  linkOverleafProjects, refreshTemplate, removeTemplate, renameTemplate, setDefaultTemplate, tailorResume, uploadTemplates, usePastedReply,
 } from '@/lib/resume-actions';
 import { CompanyAvatar, PageHeader } from '../ui';
+import { CopyPrompt } from './claude-chat';
 import { OpenInOverleaf } from './overleaf';
 
 type SP = Record<string, string | string[] | undefined>;
@@ -46,8 +47,8 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
     <div className="space-y-8">
       {pending && <meta httpEquiv="refresh" content="8" />}
       <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app picks the one that matches best and makes a copy.
-        With an API key, Claude chooses and rewrites your experiences for the role. It uses only facts from your own resumes and profile,
-        fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.</>} />
+        Claude then chooses and rewrites your experiences for the role, for free through Claude chat (copy a prompt, paste the answer back)
+        or automatically with an API key. It may use only facts from your own resumes and profile. The app checks that, fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.</>} />
 
       {typeof sp.error === 'string' && <div role="alert" className="panel border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{sp.error}</div>}
       {sp.need === 'template' && <div className="panel border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
@@ -67,7 +68,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
               <a className="btn" href={fileUrl(b.zip_path)} download={`${b.company} resume (Overleaf).zip`}>Source .zip</a>
             </div>}
           </div>
-          {b.status === 'queued' && <p className="subtle">Tailoring and compiling… this page refreshes by itself (usually under a minute).</p>}
+          {b.status === 'queued' && <p className="subtle">{b.pasted_reply ? "Checking Claude's answer and compiling…" : 'Tailoring and compiling…'} this page refreshes by itself (usually under a minute).</p>}
           {b.status === 'failed' && <p className="whitespace-pre-wrap text-sm text-red-600">{b.error}</p>}
           {b.status === 'done' && <>
             <p className="text-xs text-zinc-500">{b.note}</p>
@@ -77,6 +78,23 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
             {(b.warnings ?? []).map((w: string) => <p key={w} className="text-xs text-amber-700">{w}</p>)}
             <iframe src={fileUrl(b.pdf_path)} className="h-[44rem] w-full rounded-lg border border-zinc-200 dark:border-zinc-800" />
           </>}
+          {b.prompt_path && (b.pasted_reply ? b.status === 'failed' : b.status === 'done') && (
+            <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-4 text-sm dark:border-violet-900 dark:bg-violet-900/10">
+              <div className="font-medium">{b.pasted_reply ? 'Try again with Claude chat' : 'Make it smarter with Claude chat (free)'}</div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">{b.pasted_reply ? 'Fix it in the same Claude chat and paste the new answer.' : <>
+                The version above only reorders and trims this resume. For Claude to pick your best experiences for this job
+                (from all your resumes) and rewrite the bullets: copy the prompt, paste it into a new Claude chat and send, then paste Claude's whole answer below.
+                The app rejects any number that isn't in your own resumes or profile.</>}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <CopyPrompt url={fileUrl(b.prompt_path)} />
+                <a className="btn" href="https://claude.ai/new" target="_blank" rel="noreferrer">2. Open Claude ↗</a>
+                <a className="btn-ghost" href={fileUrl(b.prompt_path)} download="claude-prompt.txt">Download prompt</a>
+              </div>
+              <form action={usePastedReply.bind(null, b.id)} className="space-y-2">
+                <textarea name="reply" rows={5} required className="input font-mono text-xs" placeholder="3. Paste Claude's whole answer here (the ```latex block and the Changes list)" />
+                <button className="btn-primary">Use Claude's version</button>
+              </form>
+            </div>)}
           {ready.length > 1 && b.status !== 'queued' && (
             <form action={tailorResume.bind(null, b.job_id)} className="flex items-center gap-2 text-sm">
               <span className="whitespace-nowrap text-zinc-500">Use a different resume</span>
@@ -154,7 +172,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
                 <CompanyAvatar name={x.company} size="h-8 w-8 text-xs" />
                 <Link href={`/resume?build=${x.id}`} className="min-w-0 flex-1">
                   <div className="truncate font-medium">{x.role}</div>
-                  <div className="text-xs text-zinc-500">{x.company} · {x.template_name ?? 'removed template'} · {x.status === 'done' ? ago(x.created_at) : x.status === 'queued' ? 'being built…' : 'failed'}</div>
+                  <div className="text-xs text-zinc-500">{x.company} · {x.template_name ?? 'removed template'}{x.pasted_reply ? ' · Claude chat' : ''} · {x.status === 'done' ? ago(x.created_at) : x.status === 'queued' ? 'being built…' : 'failed'}</div>
                 </Link>
                 <div className="flex gap-1.5">
                   {x.pdf_path && <a className="btn" href={fileUrl(x.pdf_path)} target="_blank" rel="noreferrer">PDF</a>}
