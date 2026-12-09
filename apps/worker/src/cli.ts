@@ -1,5 +1,5 @@
 /** One-off commands: `npm run ingest`, `tsx apps/worker/src/cli.ts add <url>`, `... watch greenhouse stripe`. */
-import { closeDb, db } from '@autopilot/core';
+import { closeDb, db, recordInboxEvents, tx } from '@autopilot/core';
 import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
 import { rescoreJobs } from './rank.ts';
 import { runDailyPicks } from './picks/run.ts';
@@ -48,6 +48,19 @@ try {
     const prof = await latestProfile();
     console.log(JSON.stringify({ notes: out.notes, would_add: prof ? mergeFragment(prof, out.fragment).changes : out.fragment }, null, 2));
     console.log('Review and merge it on the Profile page.');
+  } else if (cmd === 'inbox' && args[0]) {
+    // inbox <events.json> [--dry-run]: record application emails (applied / oa / interview / rejected / offer)
+    const events = JSON.parse(await readFile(args[0], 'utf8'));
+    if (!Array.isArray(events)) throw new Error('events.json must be a JSON array (see docs/agents.md)');
+    const dryRun = args.includes('--dry-run');
+    const results = await tx('inbox', (c) => recordInboxEvents(c, events, { dryRun }));
+    for (const r of results) {
+      console.log([r.outcome.padEnd(9), r.event?.kind?.padEnd(9), r.company ?? r.event?.company, '·', r.role ?? r.event?.role ?? '?',
+        r.to_status ? `${r.from_status ?? '(new)'} → ${r.to_status}` : '', r.note ?? ''].join(' '));
+    }
+    if (!dryRun && results.some((r) => r.outcome === 'added' || r.outcome === 'updated')) {
+      console.log('Sheet:', await syncSheet().catch((e) => `not synced (${e.message}); the worker retries within 15 minutes`));
+    }
   } else if (cmd === 'resume' && args[0]) {
     // resume "<Role>" [jd.txt] [out.pdf]: one-page LaTeX resume from your Profile
     const prof = await latestProfile();
@@ -59,7 +72,8 @@ try {
     console.log({ out, fontSize: r.fontSize, fill: Math.round(r.fill * 100) + '%', dropped: r.dropped, warnings: r.warnings });
   } else {
     console.log('usage: cli.ts ingest | rank | picks | sheets | ingest-github | add <url> | watch <greenhouse|lever|ashby> <board> [Company]\n'
-      + '       contacts "<Company>" [domain] [role] | drafts | import github <user>|portfolio <url>|linkedin <export.zip> | resume "<Role>" [jd.txt] [out.pdf] [Company]');
+      + '       contacts "<Company>" [domain] [role] | drafts | import github <user>|portfolio <url>|linkedin <export.zip> | resume "<Role>" [jd.txt] [out.pdf] [Company]\n'
+      + '       inbox <events.json> [--dry-run]');
   }
 } finally {
   await closeDb();

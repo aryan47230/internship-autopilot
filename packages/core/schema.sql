@@ -282,3 +282,13 @@ alter table sources add column if not exists etag text;               -- last ET
 insert into sources (id, label, default_tier) values ('github-simplify', 'GitHub: SimplifyJobs internships (JSON)', 1) on conflict do nothing;
 -- The ECE/CS filter used to write hidden_reason; it now writes filter_reason so quality reasons survive.
 update jobs set hidden_reason = null where hidden_reason = 'not an ECE/CS role';
+
+-- Emails already recorded by the inbox importer (packages/core/src/inbox.ts), so re-imports are no-ops
+create table if not exists inbox_messages (
+  message_key text primary key,      -- mailbox message id, or kind|company|role|day when there is none
+  application_id uuid references applications(id) on delete set null,
+  kind text not null,                -- applied | oa | interview | rejected | offer
+  subject text,
+  received_at timestamptz,
+  recorded_at timestamptz not null default now()
+);
