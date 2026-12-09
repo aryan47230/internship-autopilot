@@ -104,11 +104,13 @@ async function queueBuild(jobId: string, templateId: string | null) {
     ? await db().query(`select id from resume_templates where id = $1 and status = 'ready'`, [templateId])
     : await db().query(`select id from resume_templates where status = 'ready' order by is_default desc, created_at limit 1`);
   if (!t) redirect('/resume?need=template');
-  const { rows: [b] } = await db().query(`insert into resume_builds (job_id, template_id) values ($1, $2) returning id`, [jobId, t.id]);
+  // No template picked: the worker picks the one of your resumes that best matches the job.
+  const { rows: [b] } = await db().query(`insert into resume_builds (job_id, template_id, auto_template) values ($1, $2, $3) returning id`,
+    [jobId, templateId ? t.id : null, !templateId]);
   return b.id as string;
 }
 
-/** "Tailor resume" on a job card (default template), or on the Resumes page with a template picked. */
+/** "Tailor resume" on a job card (best-matching template), or on the Resumes page with a template picked. */
 export async function tailorResume(jobId: string, fd?: FormData) {
   await requireAuth();
   const id = await queueBuild(jobId, (fd?.get('template') as string) || null);

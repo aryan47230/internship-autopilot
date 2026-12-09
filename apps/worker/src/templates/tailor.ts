@@ -169,7 +169,9 @@ export interface TailorPlan {
 export interface TailorJob { company: string; role: string; jd_text?: string | null }
 
 export function planTailoring(src: string, job: TailorJob,
-  opts: { file?: string; vocab?: string[]; rewrites?: { original: string; tailored: string }[] } = {}): TailorPlan {
+  opts: { file?: string; vocab?: string[]; rewrites?: { original: string; tailored: string }[];
+    /** Keep each list's order (e.g. Claude already ordered it); only rank what to leave out. */
+    keepOrder?: boolean } = {}): TailorPlan {
   const file = opts.file ?? 'main.tex';
   const vocab = (opts.vocab ?? []).filter(Boolean);
   const jobTerms = termsOf(`${job.role} ${job.role} ${job.jd_text ?? ''}`, vocab);
@@ -185,8 +187,10 @@ export function planTailoring(src: string, job: TailorJob,
       scores.set(b.id, score(t ?? b.plain, jobTerms, vocab));
     }
     if (!g.bullets[0].tailorable) return g.bullets;
-    const sorted = g.bullets.map((b, i) => ({ b, i })).sort((x, y) => (scores.get(y.b.id)! - scores.get(x.b.id)!) || x.i - y.i).map((x) => x.b);
-    sorted.slice(1).forEach((b, k) => ranked.push({ id: b.id, rank: scores.get(b.id)! - k * 0.01 }));
+    const sorted = opts.keepOrder ? g.bullets
+      : g.bullets.map((b, i) => ({ b, i })).sort((x, y) => (scores.get(y.b.id)! - scores.get(x.b.id)!) || x.i - y.i).map((x) => x.b);
+    // keepOrder: the list is already most-relevant-first, so its last bullets go first.
+    sorted.slice(1).forEach((b, k) => ranked.push({ id: b.id, rank: opts.keepOrder ? -k + scores.get(b.id)! * 0.001 : scores.get(b.id)! - k * 0.01 }));
     return sorted;
   });
   const optional = ranked.sort((a, b) => a.rank - b.rank).map((x) => x.id);

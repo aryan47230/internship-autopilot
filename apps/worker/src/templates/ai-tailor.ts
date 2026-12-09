@@ -1,0 +1,182 @@
+/**
+ * Claude rewrites a resume template for one job, using only facts you already wrote.
+ *
+ * What Claude gets: the job, the chosen template's LaTeX (with \input files inlined), and a fact
+ * bank: your other Overleaf resumes and your Profile. What it may do: pick which experiences and
+ * projects to show (also ones that are only in another resume or your Profile), reorder them, reword
+ * bullets toward the job, and set a truthful headline. It keeps the template's preamble and macros.
+ *
+ * Guard rails, checked in code: every number in the result must appear in the fact bank, the body
+ * must be balanced LaTeX with no new preamble, and it must compile. Anything that fails falls back to
+ * the local tailoring (reorder + trim) with a warning. Then the usual one-page fitter runs.
+ */
+import Anthropic from '@anthropic-ai/sdk';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import * as z from 'zod/v4';
+import type { Profile } from '@autopilot/core';
+import { score, termsOf } from '../packet/onepage.ts';
+import type { Files } from './project.ts';
+import { bodyStart, plainText } from './tailor.ts';
+import type { TailorJob } from './tailor.ts';
+
+export const RESUME_MODEL = () => process.env.RESUME_MODEL || 'claude-opus-5-5';
+
+export const AiResumeSchema = z.object({
+  /** What goes between \begin{document} and \end{document}. */
+  body: z.string(),
+  /** One line on what you chose and why, per change. Shown on the Resumes page. */
+  changes: z.array(z.string()),
+});
+export type AiResume = z.infer<typeof AiResumeSchema>;
+export type ResumeModel = (system: string, user: string) => Promise<AiResume>;
+
+/** Real model call (Claude API). Set RESUME_MODEL to use another Claude model. */
+export function claudeResumeModel(client = new Anthropic()): ResumeModel {
+  return async (system, user) => {
+    const res = await client.beta.messages.parse({
+      model: RESUME_MODEL(),
+      max_tokens: 32000,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high', format: betaZodOutputFormat(AiResumeSchema) },
+      // If the model declines, the API reruns the request on a fallback model in the same call.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system,
+      messages: [{ role: 'user', content: user }],
+    });
+    if (res.stop_reason === 'refusal') throw new Error('Claude declined to rewrite this resume');
+    if (res.stop_reason === 'max_tokens') throw new Error('Resume rewrite was cut off (max_tokens)');
+    if (!res.parsed_output) throw new Error('Resume rewrite did not match the expected format');
+    return res.parsed_output;
+  };
+}
+
+export const resumeModelFromEnv = (): ResumeModel | null => (process.env.ANTHROPIC_API_KEY ? claudeResumeModel() : null);
+
+export const RESUME_SYSTEM = `You tailor a student's LaTeX resume to one internship posting, the way a sharp career coach would.
+
+Truth rules (these override everything else):
+- Use only facts found in the FACT BANK (the template itself, the student's other resumes and profile). Never invent employers, titles, dates, projects, awards, tools, metrics or numbers.
+- You may reword a bullet, merge two bullets about the same work, or shorten one, but every claim and every number must come from the fact bank. Keep numbers exactly as written.
+- The headline or title line under the name (if the template has one) must describe the student truthfully, e.g. their major and focus areas that the facts support. Never give them a job title they don't hold.
+- Keep the header (name, contact links) and education facts as they are.
+
+What to optimize:
+- Read the posting: what discipline is it (hardware/EE, embedded, software, ML, robotics, QA, ...), which skills and responsibilities matter, what kind of work (lab, debugging, systems).
+- Choose the experiences and projects that best prove fit for THIS role, including ones that appear only in another resume or the profile. Drop or shrink ones that don't help. Put the strongest evidence first. Awards and wins that the facts mention are strong evidence.
+- Rewrite bullets to lead with the work most relevant to the posting and use the posting's vocabulary where the facts support it. Action verb first, concrete result, no filler.
+- Reorder skill groups and items so the posting's skills come first; drop clearly irrelevant skills if space is tight.
+- Stay about the same length as the template so it still fits on one page: roughly the same number of entries and bullets, bullets one to two lines each. In each list, most relevant bullet first.
+
+LaTeX rules:
+- Return only the document body: everything between \\begin{document} and \\end{document}, exclusive. Do not include \\documentclass, \\usepackage, \\newcommand, or \\begin{document}.
+- Use only the commands and environments the template already uses or defines in its preamble. Keep the same section and entry structure and formatting style.
+- Escape LaTeX special characters in text (&, %, $, #, _).
+- In "changes", list each meaningful choice in one short line (e.g. "Swapped CS 124 Honors for Illini EV Concept: embedded hardware matches the posting").`;
+
+/** Inlines \input{x} / \include{x} of project .tex files, so Claude sees one document. */
+export function flattenMain(files: Files, main: string): string {
+  const dir = main.includes('/') ? main.slice(0, main.lastIndexOf('/') + 1) : '';
+  const seen = new Set<string>([main]);
+  const inline = (src: string, depth: number): string => src.replace(/^([^%\n]*?)\\(?:input|include)\s*\{([^}]+)\}/gm, (all, before, name) => {
+    const n = String(name).trim().replace(/^\.\//, '');
+    const hit = [n, `${n}.tex`, `${dir}${n}`, `${dir}${n}.tex`].find((c) => files.has(c));
+    if (!hit || seen.has(hit) || depth > 3 || !/\.tex$/i.test(hit)) return all;
+    seen.add(hit);
+    return before + inline(files.get(hit)!.toString('utf8'), depth + 1);
+  });
+  return inline(files.get(main)!.toString('utf8'), 0);
+}
+
+export function splitDocument(src: string) {
+  const b = bodyStart(src);
+  const e = src.search(/\\end\s*\{document\}/);
+  if (!b || e < b) throw new Error('Template has no \\begin{document} ... \\end{document}');
+  return { preamble: src.slice(0, b), body: src.slice(b, e), tail: src.slice(e) };
+}
+
+/** Numbers in TeX or plain text, normalized (3,084 → 3084; 20.1% → 20.1). Years and small counts count too. */
+export function numbersIn(text: string): Set<string> {
+  const noDims = text.replace(/-?\d*\.?\d+\s*(?:pt|em|ex|in|cm|mm|px|bp|sp|\\(?:text|line|column|paper)width|\\baselineskip)\b/g, ' ');
+  // Not plainText(): it treats % as a comment, and plain facts say "35%".
+  const words = noDims.replace(/\\[a-zA-Z@]+\*?/g, ' ');
+  return new Set((words.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, '').replace(/\.0+$/, '')));
+}
+
+/** Problems with Claude's body: invented numbers, unbalanced braces, preamble commands. */
+export function checkBody(body: string, facts: string): string[] {
+  const problems: string[] = [];
+  const known = numbersIn(facts);
+  const bad = [...numbersIn(body)].filter((n) => !known.has(n));
+  if (bad.length) problems.push(`numbers not in your resumes or profile: ${bad.slice(0, 8).join(', ')}`);
+  let d = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '%') { const nl = body.indexOf('\n', i); if (nl < 0) break; i = nl; continue; }
+    if (c === '{') d++; else if (c === '}' && --d < 0) break;
+  }
+  if (d !== 0) problems.push('unbalanced braces');
+  if (/\\(documentclass|usepackage|begin\s*\{document\}|end\s*\{document\})/.test(body)) problems.push('preamble commands in the body');
+  if (plainText(body).length < 200) problems.push('body is nearly empty');
+  return problems;
+}
+
+/** Your Profile as plain facts for the fact bank. */
+export function profileFacts(p: Profile | null | undefined): string {
+  if (!p) return '';
+  const L: string[] = [];
+  for (const e of p.education ?? []) L.push(`Education: ${e.school}, ${e.degree} ${e.major}${e.minor ? `, minor ${e.minor}` : ''}, ${e.grad_month} ${e.grad_year}${e.gpa ? `, GPA ${e.gpa}` : ''}${e.coursework?.length ? `. Coursework: ${e.coursework.join(', ')}` : ''}`);
+  for (const x of p.experience ?? []) L.push(`Experience: ${x.title}, ${x.org}${x.location ? `, ${x.location}` : ''} (${x.start} - ${x.end})`, ...x.bullets.map((b) => `  - ${b}`));
+  for (const x of p.projects ?? []) L.push(`Project: ${x.name}${x.tech?.length ? ` (${x.tech.join(', ')})` : ''}`, ...x.bullets.map((b) => `  - ${b}`));
+  const s = p.skills;
+  if (s) L.push(`Skills: ${[...(s.languages ?? []), ...(s.frameworks ?? []), ...(s.tools ?? []), ...(s.groups ?? []).flatMap((g) => g.items)].join(', ')}`);
+  return L.join('\n');
+}
+
+export interface TemplateText { id: string; name: string; text: string; isDefault?: boolean }
+
+/**
+ * Picks the template that best matches the job: shared skills and words between the posting and
+ * each resume's text (title counted twice). Ties go to your default template.
+ */
+export function pickTemplate<T extends TemplateText>(templates: T[], job: TailorJob, vocab: string[] = []): T | null {
+  if (!templates.length) return null;
+  const jobTerms = termsOf(`${job.role} ${job.role} ${job.jd_text ?? ''}`, vocab);
+  const scored = templates.map((t) => ({ t, s: score(plainText(t.text), jobTerms, vocab) / Math.sqrt(Math.max(50, plainText(t.text).split(' ').length)) + (t.isDefault ? 0.01 : 0) }));
+  return scored.sort((a, b) => b.s - a.s)[0].t;
+}
+
+export interface AiTailored { files: Files; main: string; changes: string[] }
+
+/**
+ * Asks Claude for a tailored body, checks it, and returns the template's files with the new main
+ * file (\input files inlined). Throws when the result can't be trusted; the caller falls back.
+ */
+export async function aiTailor(template: Files, main: string, job: TailorJob, opts: {
+  model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
+}): Promise<AiTailored> {
+  const flat = flattenMain(template, main);
+  const { preamble, body, tail } = splitDocument(flat);
+  const others = (opts.otherResumes ?? []).filter((o) => o.text.trim());
+  const facts = [body, ...others.map((o) => o.text), profileFacts(opts.profile)].join('\n');
+  const user = [
+    `POSTING\nCompany: ${job.company}\nRole: ${job.role}\n\n${(job.jd_text ?? '(no description: use the title)').slice(0, 20000)}`,
+    `TEMPLATE PREAMBLE (for reference: the commands you may use)\n${preamble.slice(0, 15000)}`,
+    `TEMPLATE BODY (rewrite this)\n${body}`,
+    'FACT BANK',
+    ...others.map((o) => `--- Another resume of theirs: ${o.name} ---\n${o.text.slice(0, 15000)}`),
+    `--- Profile ---\n${profileFacts(opts.profile) || '(empty)'}`,
+  ].join('\n\n');
+  let out = await opts.model(RESUME_SYSTEM, user);
+  let problems = checkBody(out.body, facts);
+  if (problems.length) {
+    out = await opts.model(RESUME_SYSTEM, `${user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
+      + 'Fix them: use only facts and numbers from the fact bank, and return only a balanced document body.');
+    problems = checkBody(out.body, facts);
+    if (problems.length) throw new Error(`Claude's rewrite was not used (${problems.join('; ')})`);
+  }
+  const files: Files = new Map(template);
+  files.set(main, Buffer.from(`${preamble}\n${out.body.trim()}\n${tail}`, 'utf8'));
+  return { files, main, changes: out.changes.slice(0, 12) };
+}
