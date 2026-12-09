@@ -132,7 +132,7 @@ export async function cloneOverleaf(projectId: string, token: string): Promise<F
     const auth = Buffer.from(`git:${token}`).toString('base64');
     await run('git', ['-c', `http.extraHeader=Authorization: Basic ${auth}`, '-c', 'credential.helper=',
       'clone', '--depth', '1', '--quiet', `https://git.overleaf.com/${projectId}`, 'p'],
-      { cwd: dir, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'echo' } })
+      { cwd: dir, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
       .catch((e: any) => {
         const msg = String(e?.stderr ?? e?.message ?? e).replace(auth, '***');
         throw new Error(/403|401|auth/i.test(msg)

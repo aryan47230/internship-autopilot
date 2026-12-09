@@ -13,41 +13,56 @@ import { requireAuth } from './auth';
 import { db, tx } from './db';
 
 const storageRoot = () => resolve(/*turbopackIgnore: true*/ process.env.STORAGE_DIR || './storage');
-const OVERLEAF_ID = /(?:overleaf\.com\/(?:project|read)\/|git\.overleaf\.com\/|^)([0-9a-f]{24})\b/i;
+/**
+ * Runs a form action and sends you back to the Resumes page. A problem shows there as a message
+ * (a thrown error would replace the whole page with Next's generic "server error" screen).
+ */
+async function onResumes(work: () => Promise<void>) {
+  let error: string | null = null;
+  try { await work(); } catch (e: any) {
+    console.error('Resumes page:', e);
+    error = String(e?.message ?? e).slice(0, 300);
+  }
+  revalidatePath('/resume');
+  redirect(error ? `/resume?error=${encodeURIComponent(error)}` : '/resume');
+}
+
+const OVERLEAF_ID = /(?:overleaf\.com\/project\/|git\.overleaf\.com\/|^)([0-9a-f]{24})\b/i;
 
 /** Overleaf → Menu → Download → Source gives a .zip per project. Several can be uploaded at once. */
 export async function uploadTemplates(fd: FormData) {
   await requireAuth();
-  let n = 0;
-  for (const f of fd.getAll('zips')) {
-    if (!(f instanceof File) || !f.size) continue;
-    if (!/\.zip$/i.test(f.name)) throw new Error(`${f.name} is not a .zip. In Overleaf use Menu → Download → Source.`);
-    const rel = `templates/uploads/${randomUUID()}.zip`;
-    const abs = join(storageRoot(), rel);
-    await mkdir(join(storageRoot(), 'templates/uploads'), { recursive: true });
-    await writeFile(abs, Buffer.from(await f.arrayBuffer()));
-    await db().query(`insert into resume_templates (name, source, upload_path) values ($1, 'zip', $2)`,
-      [f.name.replace(/\.zip$/i, '').slice(0, 120), rel]);
-    n++;
-  }
-  if (!n) throw new Error('Choose one or more .zip files downloaded from Overleaf');
-  revalidatePath('/resume');
-  redirect('/resume');
+  await onResumes(async () => {
+    let n = 0;
+    for (const f of fd.getAll('zips')) {
+      if (!(f instanceof File) || !f.size) continue;
+      if (!/\.zip$/i.test(f.name)) throw new Error(`${f.name} is not a .zip. In Overleaf use Menu → Download → Source.`);
+      const rel = `templates/uploads/${randomUUID()}.zip`;
+      const abs = join(storageRoot(), rel);
+      await mkdir(join(storageRoot(), 'templates/uploads'), { recursive: true });
+      await writeFile(abs, Buffer.from(await f.arrayBuffer()));
+      await db().query(`insert into resume_templates (name, source, upload_path) values ($1, 'zip', $2)`,
+        [f.name.replace(/\.zip$/i, '').slice(0, 120), rel]);
+      n++;
+    }
+    if (!n) throw new Error('Choose one or more .zip files downloaded from Overleaf');
+  });
 }
 
 /** Overleaf Git integration (premium plans): project links, one per line, cloned read-only. */
 export async function linkOverleafProjects(fd: FormData) {
   await requireAuth();
-  const token = String(fd.get('token') ?? '').trim();
-  const ids = [...new Set(String(fd.get('links') ?? '').split(/[\s,]+/).map((l) => OVERLEAF_ID.exec(l)?.[1]?.toLowerCase()).filter(Boolean))];
-  if (!ids.length) throw new Error('Paste Overleaf project links like https://www.overleaf.com/project/<id>');
-  if (!token && !process.env.OVERLEAF_GIT_TOKEN) throw new Error('Paste your Overleaf Git token (Overleaf → Account Settings → Git integration)');
-  for (const id of ids) {
-    await db().query(
-      `insert into resume_templates (name, source, overleaf_project_id, git_token) values ('', 'git', $1, $2)`, [id, token || null]);
-  }
-  revalidatePath('/resume');
-  redirect('/resume');
+  await onResumes(async () => {
+    const token = String(fd.get('token') ?? '').trim();
+    const ids = [...new Set(String(fd.get('links') ?? '').split(/[\s,]+/).map((l) => OVERLEAF_ID.exec(l)?.[1]?.toLowerCase()).filter(Boolean))];
+    if (!ids.length) throw new Error('Those links have no Overleaf project id. Open each resume in Overleaf and copy the address bar '
+      + '(https://www.overleaf.com/project/ followed by 24 letters and digits). Share links (overleaf.com/read/...) can\'t be used with Git.');
+    if (!token && !process.env.OVERLEAF_GIT_TOKEN) throw new Error('Paste your Overleaf Git token (Overleaf → Account Settings → Git integration)');
+    for (const id of ids) {
+      await db().query(
+        `insert into resume_templates (name, source, overleaf_project_id, git_token) values ('', 'git', $1, $2)`, [id, token || null]);
+    }
+  });
 }
 
 export async function refreshTemplate(id: string) {
