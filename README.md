@@ -72,7 +72,7 @@ Double-click **`Install Internship Autopilot.cmd`** in the repo folder once. The
 - Every time you sign in, Windows starts Internship Autopilot in the background, with no windows. That covers Docker Desktop and the `autopilot-db` container, the worker and the website (production build).
 - At each start it pulls the latest code from GitHub. It only installs, migrates and rebuilds when something changed.
 - If Tailscale is installed and signed in, it keeps **Tailscale Serve** pointed at the site. Your link is `https://<laptop>.<tailnet>.ts.net`, which is private to your devices. The link is saved in `storage\url.txt`.
-- Desktop shortcuts: **Internship Autopilot** opens your link. **Restart Internship Autopilot** restarts everything and picks up updates right away.
+- Shortcuts on the Desktop and in the Start menu: **Internship Autopilot** opens your link in its own Chrome or Edge window. **Restart Internship Autopilot** restarts everything and picks up updates right away. To put one on the taskbar: Start → find it → right-click → **Pin to taskbar**.
 - The worker scans for jobs at start, every 2 hours, on wake from sleep, and when you press **↻ Scan now**.
 
 The laptop must be on and awake for the link to work. Logs are in `storage\logs\`. To remove it, run `scripts\windows\install.ps1 -Uninstall`.
