@@ -95,7 +95,7 @@ Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Gr
 
 ## Not built yet
 
-- Gmail inbox watcher, Sankey + full dashboard, swipe deck, push notifications (Phase 2)
+- Automatic inbox watcher (application emails can already be recorded with `npm run cli -- inbox`, see [docs/agents.md](docs/agents.md)), Sankey + full dashboard, swipe deck, push notifications (Phase 2)
 - Workday / SmartRecruiters / generic adapters (Phase 2)
 - Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
 - noVNC remote login (only needed for Workday or opt-in connectors)
