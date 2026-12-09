@@ -149,13 +149,12 @@ export function pickTemplate<T extends TemplateText>(templates: T[], job: Tailor
 
 export interface AiTailored { files: Files; main: string; changes: string[] }
 
-/**
- * Asks Claude for a tailored body, checks it, and returns the template's files with the new main
- * file (\input files inlined). Throws when the result can't be trusted; the caller falls back.
- */
-export async function aiTailor(template: Files, main: string, job: TailorJob, opts: {
-  model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
-}): Promise<AiTailored> {
+export interface ResumePrompt { user: string; facts: string; preamble: string; tail: string }
+
+/** The request Claude gets (API or chat) and the fact bank its answer is checked against. */
+export function resumePrompt(template: Files, main: string, job: TailorJob, opts: {
+  otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
+} = {}): ResumePrompt {
   const flat = flattenMain(template, main);
   const { preamble, body, tail } = splitDocument(flat);
   const others = (opts.otherResumes ?? []).filter((o) => o.text.trim());
@@ -168,15 +167,84 @@ export async function aiTailor(template: Files, main: string, job: TailorJob, op
     ...others.map((o) => `--- Another resume of theirs: ${o.name} ---\n${o.text.slice(0, 15000)}`),
     `--- Profile ---\n${profileFacts(opts.profile) || '(empty)'}`,
   ].join('\n\n');
-  let out = await opts.model(RESUME_SYSTEM, user);
-  let problems = checkBody(out.body, facts);
-  if (problems.length) {
-    out = await opts.model(RESUME_SYSTEM, `${user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
-      + 'Fix them: use only facts and numbers from the fact bank, and return only a balanced document body.');
-    problems = checkBody(out.body, facts);
-    if (problems.length) throw new Error(`Claude's rewrite was not used (${problems.join('; ')})`);
-  }
+  return { user, facts, preamble, tail };
+}
+
+/** Checks Claude's answer and puts it into a copy of the template. Throws when it can't be trusted. */
+export function applyAiBody(template: Files, main: string, prompt: ResumePrompt, out: AiResume): AiTailored {
+  const problems = checkBody(out.body, prompt.facts);
+  if (problems.length) throw new Error(`Claude's rewrite was not used (${problems.join('; ')})`);
   const files: Files = new Map(template);
-  files.set(main, Buffer.from(`${preamble}\n${out.body.trim()}\n${tail}`, 'utf8'));
+  files.set(main, Buffer.from(`${prompt.preamble}\n${out.body.trim()}\n${prompt.tail}`, 'utf8'));
   return { files, main, changes: out.changes.slice(0, 12) };
+}
+
+/**
+ * Asks Claude for a tailored body, checks it, and returns the template's files with the new main
+ * file (\input files inlined). Throws when the result can't be trusted; the caller falls back.
+ */
+export async function aiTailor(template: Files, main: string, job: TailorJob, opts: {
+  model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
+}): Promise<AiTailored> {
+  const prompt = resumePrompt(template, main, job, opts);
+  let out = await opts.model(RESUME_SYSTEM, prompt.user);
+  const problems = checkBody(out.body, prompt.facts);
+  if (problems.length) {
+    out = await opts.model(RESUME_SYSTEM, `${prompt.user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
+      + 'Fix them: use only facts and numbers from the fact bank, and return only a balanced document body.');
+  }
+  return applyAiBody(template, main, prompt, out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// $0 mode: you paste a prompt into Claude chat (claude.ai, free or Pro) and paste the reply back.
+
+/**
+ * How Claude is used for resumes. RESUME_AI=api (Claude API, costs money), chat (copy a prompt into
+ * claude.ai and paste the reply back: $0), off (local reorder and trim only).
+ * Default: api when ANTHROPIC_API_KEY is set, chat otherwise.
+ */
+export function resumeAiMode(): 'api' | 'chat' | 'off' {
+  const m = (process.env.RESUME_AI ?? '').trim().toLowerCase();
+  if (m === 'api' || m === 'chat' || m === 'off') return m === 'api' && !process.env.ANTHROPIC_API_KEY ? 'chat' : m;
+  return process.env.ANTHROPIC_API_KEY ? 'api' : 'chat';
+}
+
+const CHAT_FORMAT = `HOW TO ANSWER (this is pasted back into an app that checks it, so follow it exactly)
+1. One code block that starts with \`\`\`latex and contains ONLY the new document body (what goes between \\begin{document} and \\end{document}).
+2. After the code block, a line "Changes:" followed by one "- " line per meaningful choice.
+Nothing else: no full document, no explanations before the code block.`;
+
+/** The whole text to paste into a Claude chat. */
+export function chatPrompt(p: ResumePrompt): string {
+  return `${RESUME_SYSTEM}\n\n${CHAT_FORMAT}\n\n==========\n\n${p.user}\n\n==========\n\n${CHAT_FORMAT}\n`;
+}
+
+/**
+ * Reads what you pasted back from Claude chat: a \`\`\`latex block (or a whole document, or JSON
+ * {body, changes}) plus "Changes:" lines.
+ */
+export function parseChatReply(reply: string): AiResume {
+  const text = reply.replace(/\r\n/g, '\n').trim();
+  if (!text) throw new Error('The pasted reply is empty');
+  if (text.startsWith('{')) {
+    try { const j = AiResumeSchema.parse(JSON.parse(text)); return { body: bodyOnly(j.body), changes: j.changes }; } catch { /* not JSON */ }
+  }
+  const blocks = [...text.matchAll(/```[ \t]*([a-zA-Z]*)[^\n]*\n([\s\S]*?)\n?```/g)];
+  const block = blocks.find((m) => /^(latex|tex)$/i.test(m[1])) ?? blocks.sort((a, b) => b[2].length - a[2].length)[0];
+  let body = block ? block[2] : text;
+  if (!block && !/\\(section|begin|item|textbf|resume)/.test(body)) throw new Error('No LaTeX found in the pasted reply. Copy Claude\'s whole answer, including the code block.');
+  body = bodyOnly(body);
+  const after = block ? text.slice(text.indexOf(block[0]) + block[0].length) : '';
+  const changes = (/changes\s*:?\s*\n([\s\S]*)/i.exec(after)?.[1] ?? after)
+    .split('\n').map((l) => /^\s*(?:[-*•]|\d+[.)])\s+(.+)/.exec(l)?.[1]?.replace(/\*\*/g, '').trim()).filter((l): l is string => !!l);
+  return { body, changes };
+}
+
+/** If Claude sent a whole document anyway, keep only the body. */
+function bodyOnly(src: string): string {
+  const b = /\\begin\s*\{document\}/.exec(src);
+  if (!b) return src;
+  const e = src.search(/\\end\s*\{document\}/);
+  return src.slice(b.index + b[0].length, e > b.index ? e : undefined);
 }

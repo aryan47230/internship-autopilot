@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
-import { aiTailor, checkBody, flattenMain, numbersIn, pickTemplate, splitDocument, type ResumeModel } from '../apps/worker/src/templates/ai-tailor.ts';
+import {
+  aiTailor, applyAiBody, chatPrompt, checkBody, flattenMain, numbersIn, parseChatReply, pickTemplate, resumeAiMode, resumePrompt, splitDocument, type ResumeModel,
+} from '../apps/worker/src/templates/ai-tailor.ts';
 import { tailorForJob, type ReadyTemplate } from '../apps/worker/src/templates/run.ts';
 import type { Files } from '../apps/worker/src/templates/project.ts';
 
@@ -79,9 +81,10 @@ describe('Claude resume rewrite guard rails', () => {
     expect(t.warnings[0]).toMatch(/Claude's version wasn't used \(rate limited\)/);
   });
 
-  it('says what a key would add when there is none', async () => {
+  it('tailors locally without a warning when there is no model (chat mode offers the prompt instead)', async () => {
     const t = await tailorForJob({ chosen: chosen(), others: [] }, hwJob, { model: null, compile: onePage });
-    expect(t.warnings[0]).toMatch(/ANTHROPIC_API_KEY/);
+    expect(t.ai).toBe(false);
+    expect(t.warnings.join(' ')).not.toMatch(/ANTHROPIC_API_KEY/);
   });
 
   let hasPdflatex = false;
@@ -94,4 +97,55 @@ describe('Claude resume rewrite guard rails', () => {
     expect((await PDFDocument.load(t.pdf)).getPageCount()).toBe(1);
     expect(t.tex).toContain('\\section{Hardware Projects}');
   }, 120_000);
+
+  it('defaults to Claude chat ($0) without a key, and to the API with one', () => {
+    const env = { key: process.env.ANTHROPIC_API_KEY, mode: process.env.RESUME_AI };
+    delete process.env.RESUME_AI;
+    delete process.env.ANTHROPIC_API_KEY;
+    expect(resumeAiMode()).toBe('chat');
+    process.env.RESUME_AI = 'api';
+    expect(resumeAiMode()).toBe('chat'); // no key: can't use the API
+    process.env.ANTHROPIC_API_KEY = 'x';
+    expect(resumeAiMode()).toBe('api');
+    process.env.RESUME_AI = 'off';
+    expect(resumeAiMode()).toBe('off');
+    if (env.key === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = env.key;
+    if (env.mode === undefined) delete process.env.RESUME_AI; else process.env.RESUME_AI = env.mode;
+  });
 });
+
+describe('Claude chat ($0): copy the prompt, paste the answer back', () => {
+  const body = () => splitDocument(flattenMain(project(), 'main.tex')).body;
+
+  it('writes one prompt with the rules, the posting, the template and the fact bank', () => {
+    const p = chatPrompt(resumePrompt(project(), 'main.tex', hwJob, { otherResumes: [{ name: 'Software QA', text: swResume }] }));
+    expect(p).toContain('Truth rules');
+    expect(p).toContain('Company: Rivet');
+    expect(p).toContain('TEMPLATE BODY');
+    expect(p).toContain('Another resume of theirs: Software QA');
+    expect(p).toMatch(/```latex/);
+  });
+
+  it('reads a chat answer: latex block plus a Changes list', () => {
+    const reply = `Here is your tailored resume:\n\n\`\`\`latex\n${body()}\n\`\`\`\n\nChanges:\n- Moved **Illini EV Concept** first: embedded hardware\n- Dropped CS 124 Honors\n`;
+    const r = parseChatReply(reply);
+    expect(r.body.trim()).toBe(body().trim());
+    expect(r.changes).toEqual(['Moved Illini EV Concept first: embedded hardware', 'Dropped CS 124 Honors']);
+  });
+
+  it('keeps only the body when Claude sends a whole document, and accepts JSON', () => {
+    const full = flattenMain(project(), 'main.tex');
+    expect(parseChatReply('```tex\n' + full + '\n```').body.trim()).toBe(body().trim());
+    expect(parseChatReply(JSON.stringify({ body: body(), changes: ['a'] })).changes).toEqual(['a']);
+    expect(() => parseChatReply('Sure! What job is this for?')).toThrow(/No LaTeX/);
+  });
+
+  it('applies the same truth checks to a pasted answer', () => {
+    const prompt = resumePrompt(project(), 'main.tex', hwJob);
+    const ok = applyAiBody(project(), 'main.tex', prompt, parseChatReply('```latex\n' + body() + '\n```'));
+    expect(ok.files.get('main.tex')!.toString()).toContain('\\newcommand{\\resumeItem}');
+    const invented = '```latex\n' + body().replace('\\section{Experience}', '\\section{Experience} Led 77 engineers') + '\n```';
+    expect(() => applyAiBody(project(), 'main.tex', prompt, parseChatReply(invented))).toThrow(/77/);
+  });
+});
+

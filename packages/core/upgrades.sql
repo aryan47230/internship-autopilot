@@ -141,3 +141,5 @@ create index if not exists resume_builds_job on resume_builds (job_id, created_a
 alter table packets add column if not exists resume_zip_path text;   -- Overleaf project ZIP of the tailored resume
 alter table resume_builds add column if not exists auto_template boolean not null default false;  -- the worker picks the best-matching template
 alter table resume_builds add column if not exists changes jsonb not null default '[]'::jsonb;     -- what Claude changed and why
+alter table resume_builds add column if not exists prompt_path text;    -- $0 mode: the prompt to paste into Claude chat
+alter table resume_builds add column if not exists pasted_reply text;   -- Claude chat's reply, pasted back on the Resumes page

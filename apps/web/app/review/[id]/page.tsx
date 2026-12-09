@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireAuth } from '@/lib/auth';
 import { approve, requestContactSearch, saveEdits, setStatus } from '@/lib/actions';
+import { tailorResume } from '@/lib/resume-actions';
 import { db } from '@/lib/db';
 import { STATUS_CLS, statusLabel, TIER_BADGE } from '@/lib/format';
 import { CompanyAvatar } from '../../ui';
@@ -84,6 +85,8 @@ export default async function Review({ params }: { params: Promise<{ id: string 
           {p.resume_pdf_path && <a className="btn mr-2" href={fileUrl(p.resume_pdf_path)} download="resume.pdf">Download PDF</a>}
           {p.resume_tex_path && <a className="btn" href={fileUrl(p.resume_tex_path)} download="resume.tex">Overleaf source (.tex)</a>}
           {(p.resume_zip_path || p.resume_tex_path) && <OverleafButton formId="overleaf-on-approve" />}
+          {p.resume_zip_path && !process.env.ANTHROPIC_API_KEY && <form action={tailorResume.bind(null, a.job_id)} className="inline">
+            <button className="btn-ghost" title="Free: copy a prompt into Claude chat and paste its answer back. It picks and rewrites your experiences for this job.">Make it smarter with Claude chat (free) →</button></form>}
           {p.resume_pdf_path ? <iframe src={fileUrl(p.resume_pdf_path)} className="h-[28rem] w-full rounded border" /> : <p className="text-sm">No resume file.</p>}
           {p.resume_choice?.startsWith('LaTeX resume') && (<p className="text-xs text-zinc-500">{p.resume_choice}</p>)}
           {(p.tailored_bullets ?? []).length > 0 && (<details className="text-sm"><summary className="cursor-pointer">Changes vs. your base resume ({p.tailored_bullets.length})</summary>
