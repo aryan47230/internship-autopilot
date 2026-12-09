@@ -1,6 +1,7 @@
 /**
  * Worker process (spec 11, scheduler.ts). Runs on the always-on VM.
- *  - ingest:  every 2 hours (GitHub lists + watched ATS boards)
+ *  - ingest:  every 2 hours (GitHub lists, SimplifyJobs list, watched ATS boards), then eligibility + weighted fit
+ *  - picks:   daily at Settings → Daily picks hour: top new matches, AI review, sheet + email to you
  *  - sweep:   every minute: shortlisted → packet + dry run; approved → submit
  *  - ghosting: daily: submitted + no response for 30 days → ghosted
  * The web app only writes statuses; this process does all browser + Claude work.
@@ -11,11 +12,14 @@ import type { Browser } from 'playwright';
 import { db, randomGapMs, tx } from '@autopilot/core';
 import { dryRun, submit } from './apply/engine.ts';
 import { launchBrowser } from './browser.ts';
-import { ingestBoards, ingestGithub, manualAdd } from './ingest/index.ts';
+import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
+import { picksDue, runDailyPicks } from './picks/run.ts';
 import { sheetDue, syncSheet } from './sheets/mirror.ts';
+import { runPendingDrafts, runPendingSearches } from './contacts/run.ts';
+import { runPendingImports } from './import/run.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -44,6 +48,7 @@ export async function runIngest(force = false) {
 async function ingestAll() {
   log('ingest start');
   log('github', JSON.stringify(await ingestGithub()));
+  log('simplify', JSON.stringify(await ingestSimplify()));
   log('boards', JSON.stringify(await ingestBoards()));
   log('rank', JSON.stringify(await rescoreJobs()));
 }
@@ -56,6 +61,13 @@ export async function sweep() {
   const woke = Date.now() - lastSweepAt > 10 * 60_000;
   lastSweepAt = Date.now();
   if (scan || woke) { if (woke) log('woke from sleep'); await runIngest(!!scan); }
+  // 0b1) Search or weight settings changed → rescore every job (no new downloads)
+  const { rowCount: rerank } = await db().query(`update settings set rank_requested_at = null where rank_requested_at is not null`);
+  if (rerank) log('rank', JSON.stringify(await rescoreJobs()));
+  // 0b2) Daily picks (Settings → Daily picks): rescore with current settings, then pick + review the best new jobs
+  try {
+    if (await picksDue()) { log('rank', JSON.stringify(await rescoreJobs())); log('picks', JSON.stringify(await runDailyPicks())); }
+  } catch (e: any) { log('picks failed', e?.message); await db().query(`update settings set picks_requested_at = null`); }
   // 0c) Google Sheets mirror: after any change, or every 15 minutes
   if (await sheetDue()) log('sheets', JSON.stringify(await syncSheet()));
   // 1) shortlisted → packet + dry run (one at a time; packets cost API tokens)
@@ -85,6 +97,10 @@ export async function sweep() {
   for (const u of urls) {
     try { await manualAdd(u.url); await db().query(`update manual_queue set processed_at = now() where url = $1`, [u.url]); }
     catch (e: any) { await db().query(`update manual_queue set processed_at = now(), error = $2 where url = $1`, [u.url, String(e?.message ?? e)]); }
+  }
+  // 1d) Profile imports, contact searches and outreach drafts (drafts only: nothing is ever sent)
+  for (const [name, step] of [['imports', runPendingImports], ['contact searches', runPendingSearches], ['drafts', () => runPendingDrafts()]] as const) {
+    try { const n = await step(); if (n) log(name, n); } catch (e: any) { log(`${name} failed`, e?.message); }
   }
   // 2) approved → submit, respecting the random 30–120 s gap
   if (Date.now() < nextSubmitAt) return;

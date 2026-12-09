@@ -10,6 +10,11 @@ export const SHEET_COLUMNS = [
   'Contacts Found', 'Outreach Sent', 'Next Action', 'Follow-up', 'Interviews', 'Notes',
 ] as const;
 
+/** "Daily Picks" tab: the n8n workflow's Result columns plus the app's own. */
+export const PICKS_COLUMNS = [
+  'Day', 'Rank', 'Company', 'Title', 'Location', 'Link', 'Score', 'AI Score', 'Flags', 'Why', 'Skills', 'Missing', 'Improvements', 'Cover Letter', 'Open in app',
+] as const;
+
 /** Text that a spreadsheet would run as a formula is stored as plain text instead. */
 export function sheetCell(v: unknown): string | number {
   if (v == null) return '';
@@ -57,7 +62,23 @@ function doPost(e) {
       if (r[0] && !r[1]) { manual.push(String(r[0]).trim()); m.getRange(i + 2, 2).setValue(new Date()); }
     });
   }
-  return out({ ok: true, url: ss.getUrl(), manual: manual });
+  if (body.picks) {
+    let p = ss.getSheetByName('Daily Picks');
+    if (!p) p = ss.insertSheet('Daily Picks');
+    const prow = [body.picks.header].concat(body.picks.rows);
+    p.clearContents();
+    p.getRange(1, 1, prow.length, body.picks.header.length).setValues(prow);
+    p.setFrozenRows(1);
+    p.getRange(1, 1, 1, body.picks.header.length).setFontWeight('bold');
+  }
+  let emailed = null;
+  // Daily picks email: only ever to the Google account that owns this script, once per day.
+  if (body.digest && props.getProperty('DIGEST_DAY') !== body.digest.day) {
+    MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: body.digest.subject, htmlBody: body.digest.html });
+    props.setProperty('DIGEST_DAY', body.digest.day);
+  }
+  if (body.digest) emailed = props.getProperty('DIGEST_DAY');
+  return out({ ok: true, url: ss.getUrl(), manual: manual, version: 2, emailed: emailed });
 }
 
 function out(o) {

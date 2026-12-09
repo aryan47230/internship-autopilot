@@ -8,6 +8,8 @@ export interface Profile {
   links: { linkedin?: string; github?: string; portfolio?: string; other?: string[] };
   education: {
     school: string; degree: string; major: string; minor?: string;
+    location?: string;                // "Urbana-Champaign, IL"
+    start?: string;                   // "Aug 2024"
     grad_month: string;               // "May"
     grad_year: number;                // 2028
     gpa?: string;                     // only entered if you want it shared
@@ -20,7 +22,11 @@ export interface Profile {
     citizen?: boolean;
     clearance?: string | null;        // e.g. null, "Secret"
   };
-  skills: { languages: string[]; frameworks?: string[]; tools?: string[] };
+  skills: {
+    languages: string[]; frameworks?: string[]; tools?: string[];
+    /** Optional labeled rows for the resume ("Embedded and Firmware: ..."). Used instead of the three lists when set. */
+    groups?: { label: string; items: string[] }[];
+  };
   experience: { org: string; title: string; start: string; end: string; location?: string; bullets: string[] }[];
   projects: { name: string; link?: string; tech?: string[]; bullets: string[] }[];
   talking_points?: string[];          // things you'd like to mention when relevant

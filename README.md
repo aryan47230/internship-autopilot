@@ -11,7 +11,7 @@ INGEST → TRIAGE → PACKET → DRY RUN → REVIEW → APPROVE → SUBMIT
 (auto)    (you)   (auto)    (auto)    (you)     (you)    (auto)
 ```
 
-1. **Ingest** (every 2 h): the [vanshb03/Summer2027-Internships](https://github.com/vanshb03/Summer2027-Internships) list (`README.md` + `OFFSEASON_README.md`, branch `dev`) and every Greenhouse / Lever / Ashby board on your watch list. Same role from several places = one job; the best-tier link wins. Any company seen on a known ATS gets its board watched automatically.
+1. **Ingest** (every 2 h): the [vanshb03/Summer2027-Internships](https://github.com/vanshb03/Summer2027-Internships) list (`README.md` + `OFFSEASON_README.md`, branch `dev`), the [SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships) JSON list (terms, degree levels and sponsorship included) and every Greenhouse / Lever / Ashby board on your watch list. Same role from several places = one job; the best-tier link wins. Any company seen on a known ATS gets its board watched automatically.
 2. **Triage** on the Jobs page: Shortlist, Skip, or ★ priority. Sorted by Best match (fit, source quality, freshness, competition).
 3. **Packet**: Claude writes answers, tailored bullets and outreach notes from your Profile only. A tailored resume PDF is rendered.
 4. **Dry run**: a real browser opens the form, fills every field, uploads the resume, screenshots it, and **does not submit**. Questions the packet missed trigger one regeneration; anything still unanswerable becomes "needs input".
@@ -87,7 +87,7 @@ Go to **Settings → Google Sheets tracker** and follow the four steps. It's all
 npm test   # needs a Postgres you can create databases on: TEST_DATABASE_ADMIN_URL, and Chrome/Chromium
 ```
 
-40 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop).
+128 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop), the one-page resume fitter (with real pdflatex when installed), LinkedIn export parsing and profile merging, contact sources and drafts, term / degree / sponsorship detection, weighted fit, the SimplifyJobs list and daily picks with the sheet and email.
 
 ## What's built
 
@@ -95,11 +95,22 @@ Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Gr
 
 ## Not built yet
 
-- Gmail inbox watcher, Sankey + full dashboard, swipe deck, Sheets mirror, push notifications, contacts screen (Phase 2)
+- Gmail inbox watcher, Sankey + full dashboard, swipe deck, push notifications (Phase 2)
 - Workday / SmartRecruiters / generic adapters (Phase 2)
 - Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
 - noVNC remote login (only needed for Workday or opt-in connectors)
 - **Not planned:** logged-in LinkedIn / Handshake scraping (spec 14.4 session mode). Both sites' terms prohibit automated access and LinkedIn restricts accounts for it. Use their email alerts instead (Phase 2 alert-email ingest).
+
+## Job search filters, weighted fit and daily picks
+
+The app's version of the "n8n job search workflow" idea, without scraping LinkedIn.
+
+- **Filters** (Settings → Job search): terms you'll take (default Spring, Summer and Fall 2027), fields (CS, ECE, data science / AI), and bachelor's level only (Master's- or PhD-only postings are hidden, using SimplifyJobs' degree list, the title or the description). Filtered jobs are hidden, not deleted: tick **Show filtered out** on the Jobs page to see them and why.
+- **Visa sponsorship toggle**: when Profile says you need sponsorship now *or in the future*, roles that say they won't sponsor are **kept and flagged 🛂** by default (with a small logistics penalty), or hidden if you switch the setting. **Hide 🛂 no-sponsorship** on the Jobs page hides them for one search. US-citizen / clearance-only roles work the same way with 🇺🇸.
+- **Weighted fit** (0–100, every job, every scan, no API cost): skills and tools 40, relevant experience 25, responsibilities 15, education 10, domain 5, logistics 5, minus up to 10 for red flags. It compares the posting with your Profile (skills, experience, projects, coursework), the portfolio resume data and imported profile data. **Why fit N?** under each job shows every bucket's evidence. Change the weights under Settings → Ranking weights; **Best match** combines fit with source quality, freshness and competition using the second row of weights. Jobs known only by title get a rough score pulled toward 50 until the description arrives.
+- **Daily picks** (Picks page): every day after the hour you set, the top N new jobs by Best match that pass your filters. With `ANTHROPIC_API_KEY`, Claude reviews each one with the same weights, explains the score, lists gaps, drafts a cover letter and lists tagged resume edits (`[ADD]`, `[QUANTIFY]`, ...). They go to the Google Sheet's **Daily Picks** tab and, if you tick the box, to your own inbox through your Sheets script. Nothing is sent to employers and nothing is applied to: you still triage every pick. **Run picks now** runs it right away; `npm run cli picks` does the same from a terminal.
+
+If you set up the Sheets tracker before this, copy the script from Settings again and redeploy it (Deploy → Manage deployments → edit → New version) so it can write the Daily Picks tab and send the email. Google asks you to allow "send email as you" once.
 
 ## Generate a packet for a job you apply to manually
 
@@ -115,6 +126,49 @@ If your portfolio serves the LaTeX resume compiler (see Profile → portfolio li
 the PDF and the .tex both come from it and the audit checks that resume's text.
 Otherwise the PDF uses the built-in HTML renderer and the .tex is a separate,
 editable Overleaf export of the same content. A resume longer than one page gets a warning.
+
+## One-page resume, contacts, outreach drafts and profile import
+
+### One-page LaTeX resume per role
+Every packet gets a LaTeX resume built from your Profile (unless your portfolio serves its own resume compiler, which still wins).
+It is always exactly one page and fills it:
+
+- Bullets and projects are ranked against the job title and description. Each entry keeps its best bullet; the least relevant extra bullets, then whole projects, go first when space runs out.
+- Each compile measures the resume inside TeX at 11, 10.5 and 10 pt and keeps the largest size that fits. If nothing fits, it reports the overflow and the height of every optional line, so the next compile drops just enough (usually 1 or 2 compiles).
+- The page is a box exactly one page tall whose gaps between sections, entries and bullets stretch a little, so the leftover space is spread evenly instead of sitting at the bottom.
+- Only your own lines are used (or an AI rewrite of one of your own bullets). Optional Profile fields: `skills.groups` (labeled skill rows like "Digital Design: ..."), `education[].location` and `education[].start`.
+- The review page shows the PDF and the Overleaf `.tex`. CLI: `npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme`.
+
+### Recruiters and hiring managers (Contacts page)
+Press **Find recruiters and hiring managers** on an application, or search any company on **Contacts**. Sources:
+
+| Source | Setup | What it finds |
+|---|---|---|
+| The job posting | none | named recruiters, recruiting inboxes |
+| [Hunter.io](https://hunter.io/api) | `HUNTER_API_KEY` (free plan: 25 searches/month) | names, titles, work emails with a confidence score |
+| [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` (metered) | public search results for LinkedIn profiles of university recruiters and managers in the role's field |
+| You | none | add anyone by hand; one-click LinkedIn people searches open in your own browser |
+
+The app **never logs in to or scrapes LinkedIn**. Each contact gets a match score (university recruiters and managers in the job's field rank highest), and the list can be downloaded as CSV.
+
+### LinkedIn note and email drafts
+Each contact gets a LinkedIn connection note (200 characters max) and an email (subject + body) built only from your Profile: your most relevant bullet for the role, and an ask that fits the person (process for recruiters, 15 minutes about the team for managers). With `ANTHROPIC_API_KEY` Claude writes them per person and role; without it, templates are used. **Nothing is ever sent.** Copy the text, or press **Open in email app** to get a prefilled draft you send yourself. Track status (connection sent, replied, ...) per contact.
+
+### Import from LinkedIn, GitHub and your portfolio (Profile page)
+- **LinkedIn:** upload the official data export ZIP (Settings → Data privacy → Get a copy of your data). Positions, Education, Projects, Skills and Profile are read. Or paste your profile text (needs an API key).
+- **GitHub:** your public, non-fork repos with a description become projects (`GITHUB_TOKEN` optional). With an API key, README facts add bullets.
+- **Portfolio:** reads your site (same-site pages about projects/experience, plus `data/resume.json` if present). Without an API key only links are imported.
+
+Every import is a preview first. **Add to profile** only adds what's missing; it never changes or removes what you wrote. AI-extracted bullets whose numbers aren't in the source are dropped.
+
+### CLI (also usable from an agent or swarm)
+```bash
+npm run cli -- import github <user> | portfolio <url> | linkedin <export.zip>   # saved for review on the Profile page
+npm run cli -- contacts "Acme" acme.com "FPGA Engineering Intern"            # find + save + draft (prints JSON)
+npm run cli -- drafts                                                          # (re)write pending drafts
+npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme
+```
+These commands only read the web, write to your database and write files. None of them sends a message or email. See [docs/agents.md](docs/agents.md) for running them from Claude Code or a ruflo swarm (optional).
 
 ## Private remote access without a payment card
 

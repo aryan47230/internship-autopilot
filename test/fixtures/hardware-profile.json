@@ -1,0 +1,50 @@
+{
+  "name": { "first": "Alex", "last": "Example" },
+  "email": "alex@example.edu",
+  "phone": "+1 555 010 0000",
+  "location": "Champaign, IL",
+  "links": { "linkedin": "https://www.linkedin.com/in/your-handle", "github": "https://github.com/your-handle", "portfolio": "https://example.dev" },
+  "education": [{ "school": "University of Illinois Urbana-Champaign", "location": "Urbana-Champaign, IL", "start": "Aug 2024", "degree": "B.S.", "major": "Electrical Engineering", "minor": "Computer Science", "grad_month": "May", "grad_year": 2028,
+    "coursework": ["Digital Systems Laboratory", "Computer Systems Programming", "Data Structures & Algorithms", "Computing and Electronics", "Analog Signal Processing", "Programming Methods for ML"] }],
+  "work_authorization": { "authorized_us": true, "needs_sponsorship_now": false, "needs_sponsorship_future": false, "clearance": null },
+  "skills": {
+    "languages": ["C", "C++", "Python", "SystemVerilog", "Verilog"],
+    "frameworks": ["Playwright", "PyTorch", "OpenCV", "ROS 2"],
+    "tools": ["Vivado", "KiCAD", "Git", "Azure DevOps"],
+    "groups": [
+      { "label": "Embedded and Firmware", "items": ["Embedded C", "I2C", "SPI", "UART", "C++", "STM32 F4/G4/WL", "Arduino", "Raspberry Pi", "KiCAD", "PCB bring-up"] },
+      { "label": "Digital Design", "items": ["SystemVerilog", "Verilog", "Vivado", "timing analysis", "MicroBlaze", "AXI4-Lite", "HDMI/VGA timing", "fixed-point arithmetic"] },
+      { "label": "Testing and Validation", "items": ["Python", "Modbus/RTU", "HIL testing", "functional testing", "test plans", "unit testing", "defect triage", "traceability"] },
+      { "label": "Tools and Platforms", "items": ["Git", "Azure DevOps", "Playwright", "Allure", "ROS 2", "PyTorch", "OpenCV", "Node-RED"] }
+    ]
+  },
+  "experience": [
+    { "org": "Medical Gas Company", "title": "Software Quality Intern", "location": "Rock Hill, SC", "start": "June 2026", "end": "Aug 2026", "bullets": [
+      "Automated regression tests using Python, Playwright, and Gherkin BDD; raised Azure DevOps CI/CD pipeline success from 67% to 90% of builds and cut runtime by 20.1%",
+      "Developed 30+ Python Modbus validation scripts for STM32-based alarm PCBs, increasing embedded test coverage for critical I/O, sensor, relay, and secure-register flows",
+      "Triaged and documented 40+ defects with reproducible steps, logs and traceability to requirements"
+    ] },
+    { "org": "Student EV Team: Embedded Software Systems", "title": "Embedded Software Engineer", "location": "Champaign, IL", "start": "Jan 2026", "end": "Present", "bullets": [
+      "Designed and implemented Embedded C firmware for STM32 Nucleo F411/G4 systems, debugging SPI, I2C, and UART interfaces and documenting fault sources",
+      "Cross-compiled and integrated the Codec2 speech codec into STM32F446RE firmware using CMake, compressing MEMS microphone audio to under 5 kbps for LoRa driver radio",
+      "Wrote a hardware-in-the-loop test bench that replays CAN traces against firmware builds before each race weekend"
+    ] }
+  ],
+  "projects": [
+    { "name": "FPGA Motion-Controlled Bowling", "tech": ["SystemVerilog", "Vivado", "Python", "I2C"], "bullets": [
+      "Built a motion-controlled bowling game on an AMD Spartan-7 FPGA in SystemVerilog: I2C Wii Nunchuk swing detection, a 240 Hz fixed-point physics engine, and a pseudo-3D HDMI renderer with no frame buffer",
+      "Verified physics RTL bit-exact against a Python golden model; tuned collisions so pocket hits strike 97% of the time while head-on hits leave realistic splits",
+      "Closed timing at +1.25 ns WNS with 86% LUT utilization across 8 hardware revisions",
+      "Streamed 200 Hz motion telemetry over UART into a capture tool that labels each swing, used to tune detection thresholds"
+    ] },
+    { "name": "Hackathon Hardware Track", "tech": ["C", "Raspberry Pi", "ESP32-CAM", "Arduino"], "bullets": [
+      "Configured a Raspberry Pi as onboard compute, interfacing it with an ESP32-CAM over serial/GPIO for real-time terrain analysis",
+      "Programmed Arduino UNO firmware in C for motor control and sensor interfacing, connecting vision output to actuator control"
+    ] },
+    { "name": "Personal Website", "tech": ["TypeScript", "React"], "bullets": [
+      "Built a portfolio site that compiles a tailored LaTeX resume per job posting"
+    ] }
+  ],
+  "eeo_defaults": {},
+  "start_availability": "May 2027"
+}

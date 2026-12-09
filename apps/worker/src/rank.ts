@@ -1,50 +1,75 @@
 /**
- * After every scan: hide jobs outside ECE/CS (classifyRole) and score the rest against
- * your portfolio's resume data (data/resume.json + data/keywords.json, the same files the
- * LaTeX resume compiler uses). profile_fit (0-100) feeds the "Best match" sort.
+ * After every scan, for every open job:
+ *  1. Eligibility (packages/core/src/eligibility.ts): term, ECE/CS/DS field, bachelor's level,
+ *     sponsorship. Ineligible jobs get filter_reason (hidden, not deleted).
+ *  2. Weighted fit (packages/core/src/fit.ts) against your Profile, your latest resume text and the
+ *     portfolio resume data (data/resume.json, the same file the LaTeX resume compiler uses).
+ *     profile_fit (0-100) feeds the "Best match" sort; fit_breakdown shows why on the Jobs page.
  */
-import { classifyRole, db, FIELD_TO_ROLE, type Profile } from '@autopilot/core';
+import {
+  buildCandidate, checkEligibility, db, DEFAULT_FIT_WEIGHTS, DEFAULT_PREFS, fitWeightsFrom, prefsFrom, scoreFit,
+  type FitResult, type FitWeights, type Profile, type SearchPrefs,
+} from '@autopilot/core';
 import { loadCompiler } from './packet/latex-resume.ts';
 
 type Compiler = NonNullable<Awaited<ReturnType<typeof loadCompiler>>>;
 
-export function makeScorer(c: Compiler | null) {
-  const order: string[] = c?.data?.role_order ?? [];
-  const resumeText = c ? JSON.stringify({ ...c.data, roles: undefined, role_order: undefined }) : '';
-  const has = new Map<string, boolean>();
-  const hasTerm = (t: any) => {
-    if (!has.has(t.term)) has.set(t.term, t.res.some((re: RegExp) => re.test(resumeText)));
-    return has.get(t.term)!;
+export interface ScoreContext { profile?: Profile | null; resumeTexts?: string[]; prefs?: SearchPrefs; weights?: FitWeights }
+export interface JobScore {
+  hidden: string | null; fit: number | null; flags: string[]; breakdown: FitResult | null;
+  noSponsorship: boolean; citizenship: boolean;
+}
+
+export function makeScorer(c: Compiler | null, ctx: ScoreContext = {}) {
+  const portfolio = c ? JSON.stringify({ ...c.data, roles: undefined, role_order: undefined }) : '';
+  const me = buildCandidate(ctx.profile ?? null, [portfolio, ...(ctx.resumeTexts ?? [])]);
+  const prefs = ctx.prefs ?? DEFAULT_PREFS;
+  const weights = ctx.weights ?? DEFAULT_FIT_WEIGHTS;
+  return (job: {
+    company?: string; role: string; jd_text?: string | null; location?: string | null; season?: string | null; terms?: string[] | null;
+    degrees?: string[] | null; no_sponsorship?: boolean | null; citizenship_required?: boolean | null; pay?: string | null;
+  }): JobScore => {
+    const el = checkEligibility(job, prefs, { needsSponsorship: me.needsSponsorship, citizen: me.citizen });
+    const base = { flags: el.flags, noSponsorship: el.noSponsorship, citizenship: el.citizenship };
+    if (el.hidden) return { hidden: el.hidden, fit: null, breakdown: null, ...base };
+    const fit = scoreFit({ company: job.company ?? '', ...job }, me, weights, { wantedTerms: prefs.terms });
+    return { hidden: null, fit: fit.score, breakdown: fit, ...base };
   };
-  return (job: { role: string; jd_text?: string | null }) => {
-    const cls = classifyRole(job.role);
-    if (!cls.keep) return { hidden: cls.reason!, fit: null as number | null };
-    const role = FIELD_TO_ROLE[cls.field!];
-    const i = order.indexOf(role);
-    const fieldW = cls.field === 'engineering' ? 0.55 : i < 0 ? 0.75 : 1 - 0.08 * i;
-    let hit = 0, miss = 0;
-    if (c) {
-      const { terms } = c.engine.jdTerms(`${job.role}\n${job.jd_text ?? ''}`, c.taxonomy);
-      for (const t of terms) { if (hasTerm(t)) hit += t.weight; else if (t.weight >= 2) miss += t.weight; }
-    }
-    const fit = Math.round(30 + 40 * fieldW + Math.min(25, 4 * hit) - Math.min(15, 3 * miss));
-    return { hidden: null, fit: Math.max(0, Math.min(100, fit)) };
+}
+
+export async function loadScoreContext(): Promise<{ ctx: ScoreContext; compiler: Compiler | null }> {
+  const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
+  const { rows: [s] } = await db().query(`select search_prefs, fit_weights from settings`);
+  const { rows: resumes } = await db().query(
+    `select plain_text from resumes where plain_text is not null and parent_id is null order by created_at desc limit 2`);
+  const profile = (prof?.data as Profile | undefined) ?? null;
+  const compiler = await loadCompiler(profile?.links?.portfolio).catch(() => null);
+  return {
+    compiler,
+    ctx: { profile, resumeTexts: resumes.map((r) => r.plain_text), prefs: prefsFrom(s?.search_prefs), weights: fitWeightsFrom(s?.fit_weights) },
   };
 }
 
 export async function rescoreJobs() {
-  const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
-  const compiler = await loadCompiler((prof?.data as Profile | undefined)?.links?.portfolio).catch(() => null);
-  const score = makeScorer(compiler);
-  const { rows } = await db().query(`select id, role, jd_text from jobs where not is_closed`);
-  const ids: string[] = [], hidden: (string | null)[] = [], fits: (number | null)[] = [];
-  for (const r of rows) { const s = score(r); ids.push(r.id); hidden.push(s.hidden); fits.push(s.fit); }
-  for (let k = 0; k < ids.length; k += 1000) {
-    await db().query(
-      `update jobs j set hidden_reason = u.h, profile_fit = u.f
-         from unnest($1::uuid[], $2::text[], $3::int[]) as u(id, h, f)
-        where j.id = u.id and (j.hidden_reason is distinct from u.h or j.profile_fit is distinct from u.f)`,
-      [ids.slice(k, k + 1000), hidden.slice(k, k + 1000), fits.slice(k, k + 1000)]);
+  const { ctx, compiler } = await loadScoreContext();
+  const score = makeScorer(compiler, ctx);
+  const { rows } = await db().query(
+    `select id, company, role, jd_text, location, season, terms, degrees, no_sponsorship, citizenship_required, pay from jobs where not is_closed`);
+  const cols = { id: [] as string[], h: [] as (string | null)[], f: [] as (number | null)[], fl: [] as string[], b: [] as (string | null)[], ns: [] as boolean[], ci: [] as boolean[] };
+  for (const r of rows) {
+    const s = score(r);
+    cols.id.push(r.id); cols.h.push(s.hidden); cols.f.push(s.fit); cols.fl.push(JSON.stringify(s.flags));
+    cols.b.push(s.breakdown ? JSON.stringify(s.breakdown) : null); cols.ns.push(s.noSponsorship); cols.ci.push(s.citizenship);
   }
-  return { scored: rows.length, hidden: hidden.filter(Boolean).length, usedPortfolio: !!compiler };
+  for (let k = 0; k < cols.id.length; k += 1000) {
+    const sl = <T,>(a: T[]) => a.slice(k, k + 1000);
+    await db().query(
+      `update jobs j set filter_reason = u.h, profile_fit = u.f,
+              flags = array(select jsonb_array_elements_text(u.fl::jsonb)), fit_breakdown = u.b::jsonb,
+              no_sponsorship = j.no_sponsorship or u.ns, citizenship_required = j.citizenship_required or u.ci
+         from unnest($1::uuid[], $2::text[], $3::int[], $4::text[], $5::text[], $6::bool[], $7::bool[]) as u(id, h, f, fl, b, ns, ci)
+        where j.id = u.id`,
+      [sl(cols.id), sl(cols.h), sl(cols.f), sl(cols.fl), sl(cols.b), sl(cols.ns), sl(cols.ci)]);
+  }
+  return { scored: rows.length, hidden: cols.h.filter(Boolean).length, usedPortfolio: !!compiler, usedResume: (ctx.resumeTexts?.length ?? 0) > 0 };
 }

@@ -23,7 +23,7 @@ const NON_TECH = new RegExp([
   '(?<!software |web |game |firmware |product |hardware |systems |application |full[- ]stack )development intern',
 ].join('|'), 'i');
 
-const FIELDS: [Field, RegExp][] = [
+export const FIELDS: [Field, RegExp][] = [
   ['rf', /\b(rf|5g|lte|o-ran|radio|antenna|microwave|mmwave|wireless|signal integrity|dsp|signal processing|radar|satellite comm|communications? (system|engineer|hardware))/i],
   ['hardware', /\b(fpga|asic|rtl|vlsi|verilog|systemverilog|silicon|semiconductor|chip|soc\b|analog|mixed[- ]signal|digital design|circuit|pcb|electrical|electronics?|power (electronics|systems)|hardware|cpu|gpu (architect|hardware)|memory|dram|nand|photonic|optical|\bic\b|integrated circuit|digital twin|electromagnet\w*|camera|imaging|sensor|test engineer|validation|verification|design verification|product engineer|process engineer|device|packaging|quantum)/i],
   ['embedded', /\b(embedded|firmware|microcontroller|mcu|iot|bsp|kernel|driver|real[- ]time|rtos)/i],

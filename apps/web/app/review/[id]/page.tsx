@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireAuth } from '@/lib/auth';
-import { approve, saveEdits, setStatus } from '@/lib/actions';
+import { approve, requestContactSearch, saveEdits, setStatus } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { STATUS_CLS, TIER_BADGE } from '@/lib/format';
 import { CopyButton } from './copy';
@@ -119,6 +119,11 @@ export default async function Review({ params }: { params: Promise<{ id: string 
       {p?.contacts && (
         <section className="card space-y-2 text-sm">
           <h2 className="font-semibold">People to reach out to (you send these yourself)</h2>
+          <form action={requestContactSearch} className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="company" value={a.company} /><input type="hidden" name="role" value={a.role} /><input type="hidden" name="job_id" value={a.job_id} />
+            <button className="btn-primary">Find recruiters and hiring managers at {a.company}</button>
+            <a className="underline" href={`/contacts?company=${encodeURIComponent(a.company)}`}>Contacts list with LinkedIn and email drafts →</a>
+          </form>
           <div className="flex flex-wrap gap-2">{Object.entries(p.contacts.search_urls ?? {}).map(([k, u]) => <a key={k} className="btn" href={String(u)} target="_blank" rel="noreferrer noopener">Find {k} ↗</a>)}</div>
           {(['recruiter_note', 'alumni_note', 'followup_message'] as const).map((k) => p.contacts[k] && (
             <div key={k} className="flex items-start gap-2"><div className="flex-1"><div className="text-xs text-zinc-500">{k.replace(/_/g, ' ')} ({p.contacts[k].length} chars)</div><div>{p.contacts[k]}</div></div><CopyButton text={p.contacts[k]} /></div>))}

@@ -30,3 +30,70 @@ alter table settings add column if not exists sheets_secret text not null defaul
 alter table settings add column if not exists sheets_url text;
 alter table settings add column if not exists sheets_synced_at timestamptz;
 alter table settings add column if not exists sheets_error text;
+-- Contacts list: recruiters and hiring managers per company, with LinkedIn note + email drafts (never sent by the app).
+alter table contacts add column if not exists company text;
+alter table contacts add column if not exists job_id uuid references jobs(id) on delete set null;
+alter table contacts add column if not exists email text;
+alter table contacts add column if not exists email_confidence int;
+alter table contacts add column if not exists source text;          -- job_description | hunter | search | manual
+alter table contacts add column if not exists source_url text;
+alter table contacts add column if not exists relevance int not null default 0;
+alter table contacts add column if not exists email_subject text;
+alter table contacts add column if not exists email_body text;
+alter table contacts add column if not exists draft_warnings text[];
+alter table contacts add column if not exists drafts_requested boolean not null default false;
+alter table contacts add column if not exists notes text;
+alter table contacts add column if not exists created_at timestamptz not null default now();
+alter table contacts add column if not exists updated_at timestamptz not null default now();
+create unique index if not exists contacts_company_name on contacts (lower(company), lower(name));
+create table if not exists contact_searches (
+  id uuid primary key default gen_random_uuid(),
+  company text not null, domain text, role text, job_id uuid references jobs(id) on delete set null,
+  status text not null default 'pending',   -- pending | done | failed
+  found int, notes text[], error text,
+  created_at timestamptz not null default now(), finished_at timestamptz
+);
+-- Profile import (GitHub, portfolio, LinkedIn export or paste). Results wait for you to merge them.
+create table if not exists profile_imports (
+  id uuid primary key default gen_random_uuid(),
+  source text not null,                     -- github | portfolio | linkedin_export | linkedin_paste
+  input text not null default '',
+  status text not null default 'pending',   -- pending | ready | failed | merged | dismissed
+  fragment jsonb, notes text[], error text,
+  created_at timestamptz not null default now(), finished_at timestamptz
+);
+
+-- Daily job search: terms / degree levels from structured lists, eligibility filter, weighted fit, daily picks.
+alter table jobs add column if not exists terms text[];             -- e.g. {Summer 2027} (SimplifyJobs gives these)
+alter table jobs add column if not exists degrees text[];           -- e.g. {Bachelor's,Master's}
+alter table jobs add column if not exists category text;            -- list's own category, e.g. "AI/ML/Data"
+alter table jobs add column if not exists filter_reason text;       -- why your search filters hide it (term, field, MS/PhD only, ...)
+alter table jobs add column if not exists flags text[];             -- shown on the card: "🛂 no sponsorship", "term not stated"
+alter table jobs add column if not exists fit_breakdown jsonb;      -- weighted fit buckets with evidence (packages/core/src/fit.ts)
+alter table settings add column if not exists search_prefs jsonb not null default '{}'::jsonb;   -- see eligibility.ts SearchPrefs
+alter table settings add column if not exists fit_weights jsonb not null default '{}'::jsonb;    -- see fit.ts FitWeights
+alter table settings add column if not exists picks_enabled boolean not null default true;
+alter table settings add column if not exists picks_hour int not null default 8;                 -- local hour for the daily picks run
+alter table settings add column if not exists picks_tz text not null default 'America/Chicago';
+alter table settings add column if not exists picks_count int not null default 10;
+alter table settings add column if not exists picks_ran_on date;
+alter table settings add column if not exists picks_requested_at timestamptz;
+alter table settings add column if not exists picks_email boolean not null default true;          -- email yourself the picks (through your Sheets script)
+alter table settings add column if not exists picks_emailed_on date;
+alter table settings add column if not exists sheets_script_version int;
+alter table settings add column if not exists rank_requested_at timestamptz;   -- search / weight settings changed: rescore every job  -- 2+ = script can write Daily Picks and email them
+create table if not exists daily_picks (
+  day date not null,
+  job_id uuid not null references jobs(id) on delete cascade,
+  rank int not null,
+  best_match real,
+  fit_score int,                     -- weighted fit at pick time
+  ai jsonb,                          -- AI review: score, buckets, gaps, cover letter, resume edits
+  ai_error text,
+  created_at timestamptz not null default now(),
+  primary key (day, job_id)
+);
+alter table sources add column if not exists etag text;               -- last ETag (+ terms) of a big list file, to skip unchanged downloads
+insert into sources (id, label, default_tier) values ('github-simplify', 'GitHub: SimplifyJobs internships (JSON)', 1) on conflict do nothing;
+-- The ECE/CS filter used to write hidden_reason; it now writes filter_reason so quality reasons survive.
+update jobs set hidden_reason = null where hidden_reason = 'not an ECE/CS role';
