@@ -255,6 +255,8 @@ alter table jobs add column if not exists category text;            -- list's ow
 alter table jobs add column if not exists filter_reason text;       -- why your search filters hide it (term, field, MS/PhD only, ...)
 alter table jobs add column if not exists flags text[];             -- shown on the card: "🛂 no sponsorship", "term not stated"
 alter table jobs add column if not exists fit_breakdown jsonb;      -- weighted fit buckets with evidence (packages/core/src/fit.ts)
+alter table jobs add column if not exists job_category text;        -- Hardware / Embedded / Robotics / AI/ML / ... (packages/core/src/category.ts)
+alter table jobs add column if not exists category_match int;      -- 0-100: how well that category matches your profile
 alter table settings add column if not exists search_prefs jsonb not null default '{}'::jsonb;   -- see eligibility.ts SearchPrefs
 alter table settings add column if not exists fit_weights jsonb not null default '{}'::jsonb;    -- see fit.ts FitWeights
 alter table settings add column if not exists picks_enabled boolean not null default true;

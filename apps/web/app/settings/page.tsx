@@ -4,6 +4,7 @@ import { addBoard, saveSearch, saveSettings, saveSheetsUrl, setSourceTier, syncS
 import { prefsFrom } from '@autopilot/core/eligibility';
 import { FIT_LABELS, fitWeightsFrom } from '@autopilot/core/fit';
 import { sortWeightsFrom } from '@autopilot/core/quality';
+import { CATEGORIES, CATEGORY_LABELS, categoryInterestFrom } from '@autopilot/core/category';
 import { CopyButton } from '../review/[id]/copy';
 import { db } from '@/lib/db';
 import { ago } from '@/lib/format';
@@ -19,6 +20,7 @@ export default async function Settings() {
   const prefs = prefsFrom(s.search_prefs);
   const fit = fitWeightsFrom(s.fit_weights);
   const sort = sortWeightsFrom(s.sort_weights);
+  const interest = categoryInterestFrom(s.search_prefs?.category_interest);
   const fitSum = (['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics'] as const).reduce((a, k) => a + fit[k], 0);
   const TERMS = ['Spring 2027', 'Summer 2027', 'Fall 2027', 'Winter 2027', 'Spring 2028', 'Summer 2028'];
   return (
@@ -66,6 +68,11 @@ export default async function Settings() {
           <div className="grid gap-2 sm:grid-cols-4">
             {(['fit', 'quality', 'freshness', 'competition'] as const).map((k) => (
               <label key={k}>{k[0].toUpperCase() + k.slice(1)}<input name={`sort_${k}`} type="number" min={0} max={100} step={5} defaultValue={Math.round(sort[k] * 100)} className="input" /></label>))}
+          </div>
+          <p className="text-xs text-zinc-500">How much you want each kind of role, 0–100. Half of a category's match comes from this, half from how much your Profile shows that kind of work. It counts for a quarter of the fit used by Best match, and orders the categories on the Jobs page.</p>
+          <div className="grid gap-2 sm:grid-cols-5">
+            {CATEGORIES.map((c) => (
+              <label key={c}>{CATEGORY_LABELS[c]}<input name={`cat_${c}`} type="number" min={0} max={100} step={10} defaultValue={interest[c]} className="input" /></label>))}
           </div>
         </section>
 
