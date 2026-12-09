@@ -4,9 +4,10 @@ import { addJobPacket } from '@/lib/actions';
 import { db } from '@/lib/db';
 import { ago, STATUS_CLS, statusLabel } from '@/lib/format';
 import {
-  linkOverleafProjects, refreshTemplate, removeTemplate, renameTemplate, setDefaultTemplate, tailorResume, uploadTemplates, usePastedReply,
+  linkOverleafProjects, refreshTemplate, removeTemplate, renameTemplate, setDefaultTemplate, tailorResume, uploadTemplates, usePastedReply, deleteBuild, deleteUnusedBuilds,
 } from '@/lib/resume-actions';
 import { CompanyAvatar, PageHeader } from '../ui';
+import { dirSize, mb } from '@/lib/storage-size';
 import { CopyPrompt } from './claude-chat';
 import { OpenInOverleaf } from './overleaf';
 
@@ -42,6 +43,14 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
   ].sort((p, q) => new Date(q.at).getTime() - new Date(p.at).getTime());
   const pending = templates.some((t) => t.status === 'pending') || b?.status === 'queued';
   const gitToken = !!process.env.OVERLEAF_GIT_TOKEN;
+  const { rows: [unused] } = await db().query(`
+    select count(*)::int as n from resume_builds b
+     where b.status = 'failed'
+        or (b.status = 'done' and exists (select 1 from resume_builds n where n.job_id = b.job_id and n.status = 'done' and n.created_at > b.created_at))`);
+  const buildsSize = await dirSize('resumes/builds');
+  // Same rule as the worker (RESUME_AI): free Claude chat unless an API key does it automatically, or it's turned off.
+  const aiMode = (process.env.RESUME_AI ?? '').trim().toLowerCase();
+  const chatMode = aiMode === 'chat' || (aiMode !== 'off' && !process.env.ANTHROPIC_API_KEY);
 
   return (
     <div className="space-y-8">
@@ -67,6 +76,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
               <OpenInOverleaf zipPath={b.zip_path} engine={b.engine} name={`${b.company} - ${b.role} resume`} />
               <a className="btn" href={fileUrl(b.zip_path)} download={`${b.company} resume (Overleaf).zip`}>Source .zip</a>
             </div>}
+            {b.status !== 'queued' && <form action={deleteBuild.bind(null, b.id)}><button className="btn-ghost text-zinc-400 hover:text-red-600" title="Delete this resume and its files">Delete</button></form>}
           </div>
           {b.status === 'queued' && <p className="subtle">{b.pasted_reply ? "Checking Claude's answer and compiling…" : 'Tailoring and compiling…'} this page refreshes by itself (usually under a minute).</p>}
           {b.status === 'failed' && <p className="whitespace-pre-wrap text-sm text-red-600">{b.error}</p>}
@@ -75,26 +85,35 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
             {(b.changes ?? []).length > 0 && <details className="text-xs text-zinc-600 dark:text-zinc-400" open>
               <summary className="cursor-pointer">What changed ({b.changes.length})</summary>
               <ul className="mt-1 list-disc space-y-0.5 pl-5">{b.changes.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></details>}
-            {(b.warnings ?? []).map((w: string) => <p key={w} className="text-xs text-amber-700">{w}</p>)}
-            <iframe src={fileUrl(b.pdf_path)} className="h-[44rem] w-full rounded-lg border border-zinc-200 dark:border-zinc-800" />
+            {/* Old builds carry a "Without ANTHROPIC_API_KEY…" note; the free Claude chat panel below replaces it. */}
+            {(b.warnings ?? []).filter((w: string) => !/ANTHROPIC_API_KEY/.test(w)).map((w: string) => <p key={w} className="text-xs text-amber-700">{w}</p>)}
           </>}
-          {b.prompt_path && (b.pasted_reply ? b.status === 'failed' : b.status === 'done') && (
-            <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-4 text-sm dark:border-violet-900 dark:bg-violet-900/10">
-              <div className="font-medium">{b.pasted_reply ? 'Try again with Claude chat' : 'Make it smarter with Claude chat (free)'}</div>
+          {chatMode && (b.pasted_reply ? b.status === 'failed' : b.status === 'done' && !(b.changes ?? []).length) && (
+            <div className="space-y-2 rounded-lg border border-violet-300 bg-violet-50 p-4 text-sm dark:border-violet-900 dark:bg-violet-900/10">
+              <div className="font-medium">{b.pasted_reply ? 'Try again with Claude chat' : '✨ Make it smarter with Claude chat (free)'}</div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400">{b.pasted_reply ? 'Fix it in the same Claude chat and paste the new answer.' : <>
-                The version above only reorders and trims this resume. For Claude to pick your best experiences for this job
+                This version only reorders and trims your resume. For Claude to pick your best experiences for this job
                 (from all your resumes) and rewrite the bullets: copy the prompt, paste it into a new Claude chat and send, then paste Claude's whole answer below.
                 The app rejects any number that isn't in your own resumes or profile.</>}</p>
-              <div className="flex flex-wrap items-center gap-2">
-                <CopyPrompt url={fileUrl(b.prompt_path)} />
-                <a className="btn" href="https://claude.ai/new" target="_blank" rel="noreferrer">2. Open Claude ↗</a>
-                <a className="btn-ghost" href={fileUrl(b.prompt_path)} download="claude-prompt.txt">Download prompt</a>
-              </div>
-              <form action={usePastedReply.bind(null, b.id)} className="space-y-2">
-                <textarea name="reply" rows={5} required className="input font-mono text-xs" placeholder="3. Paste Claude's whole answer here (the ```latex block and the Changes list)" />
-                <button className="btn-primary">Use Claude's version</button>
-              </form>
+              {b.prompt_path ? <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyPrompt url={fileUrl(b.prompt_path)} />
+                  <a className="btn" href="https://claude.ai/new" target="_blank" rel="noreferrer">2. Open Claude ↗</a>
+                  <a className="btn-ghost" href={fileUrl(b.prompt_path)} download="claude-prompt.txt">Download prompt</a>
+                </div>
+                <form action={usePastedReply.bind(null, b.id)} className="space-y-2">
+                  <textarea name="reply" rows={5} required className="input font-mono text-xs" placeholder="3. Paste Claude's whole answer here (the ```latex block and the Changes list)" />
+                  <button className="btn-primary">Use Claude's version</button>
+                </form>
+              </> : (
+                // Made before the free option existed (or its prompt was deleted): build it again, which writes the prompt.
+                <form action={tailorResume.bind(null, b.job_id)}>
+                  {b.template_id && <input type="hidden" name="template" value={b.template_id} />}
+                  <button className="btn-primary">Get the Claude prompt</button>
+                  <span className="ml-2 text-xs text-zinc-500">Takes about a minute.</span>
+                </form>)}
             </div>)}
+          {b.status === 'done' && <iframe src={fileUrl(b.pdf_path)} className="h-[44rem] w-full rounded-lg border border-zinc-200 dark:border-zinc-800" />}
           {ready.length > 1 && b.status !== 'queued' && (
             <form action={tailorResume.bind(null, b.job_id)} className="flex items-center gap-2 text-sm">
               <span className="whitespace-nowrap text-zinc-500">Use a different resume</span>
@@ -162,7 +181,13 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
       </form>
 
       <section>
-        <h2 className="section-title mb-2">Your tailored resumes <span className="count ml-1">{list.length}</span></h2>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="section-title">Your tailored resumes <span className="count ml-1">{list.length}</span></h2>
+          {buildsSize > 0 && <span className="text-xs text-zinc-500">{mb(buildsSize)} on disk</span>}
+          {unused.n > 0 && <form action={deleteUnusedBuilds} className="ml-auto">
+            <button className="btn-ghost text-xs" title="Deletes failed resumes and older versions, keeping the newest resume for each job. Application packets and your Overleaf projects are not touched.">
+              Delete unused ({unused.n})</button></form>}
+        </div>
         {list.length === 0 ? (
           <div className="panel p-8 text-center subtle">None yet. Press Tailor resume on a job, generate one above, or shortlist a job.</div>
         ) : (
@@ -177,6 +202,8 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
                 <div className="flex gap-1.5">
                   {x.pdf_path && <a className="btn" href={fileUrl(x.pdf_path)} target="_blank" rel="noreferrer">PDF</a>}
                   <Link className="btn-ghost" href={`/resume?build=${x.id}`}>Open →</Link>
+                  {x.status !== 'queued' && <form action={deleteBuild.bind(null, x.id)}>
+                    <button className="btn-ghost text-zinc-400 hover:text-red-600" title="Delete this resume and its files" aria-label={`Delete ${x.company} resume`}>Delete</button></form>}
                 </div>
               </div>
             ) : (
