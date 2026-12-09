@@ -11,6 +11,7 @@ const config: NextConfig = {
   transpilePackages: ['@autopilot/core'],
   serverExternalPackages: ['pg'],
   // Buttons and forms must also work through your private Tailscale link (https://<laptop>.<tailnet>.ts.net).
-  experimental: { serverActions: { allowedOrigins: ['*.ts.net'] } },
+  // bodySizeLimit: the LinkedIn data export ZIP is uploaded on the Profile page.
+  experimental: { serverActions: { allowedOrigins: ['*.ts.net'], bodySizeLimit: '30mb' } },
 };
 export default config;

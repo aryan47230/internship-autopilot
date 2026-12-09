@@ -87,7 +87,7 @@ Go to **Settings → Google Sheets tracker** and follow the four steps. It's all
 npm test   # needs a Postgres you can create databases on: TEST_DATABASE_ADMIN_URL, and Chrome/Chromium
 ```
 
-40 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop).
+100 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop), the one-page resume fitter (with real pdflatex when installed), LinkedIn export parsing and profile merging, contact sources and drafts.
 
 ## What's built
 
@@ -95,7 +95,7 @@ Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Gr
 
 ## Not built yet
 
-- Gmail inbox watcher, Sankey + full dashboard, swipe deck, Sheets mirror, push notifications, contacts screen (Phase 2)
+- Gmail inbox watcher, Sankey + full dashboard, swipe deck, push notifications (Phase 2)
 - Workday / SmartRecruiters / generic adapters (Phase 2)
 - Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
 - noVNC remote login (only needed for Workday or opt-in connectors)
@@ -115,6 +115,49 @@ If your portfolio serves the LaTeX resume compiler (see Profile → portfolio li
 the PDF and the .tex both come from it and the audit checks that resume's text.
 Otherwise the PDF uses the built-in HTML renderer and the .tex is a separate,
 editable Overleaf export of the same content. A resume longer than one page gets a warning.
+
+## One-page resume, contacts, outreach drafts and profile import
+
+### One-page LaTeX resume per role
+Every packet gets a LaTeX resume built from your Profile (unless your portfolio serves its own resume compiler, which still wins).
+It is always exactly one page and fills it:
+
+- Bullets and projects are ranked against the job title and description. Each entry keeps its best bullet; the least relevant extra bullets, then whole projects, go first when space runs out.
+- Each compile measures the resume inside TeX at 11, 10.5 and 10 pt and keeps the largest size that fits. If nothing fits, it reports the overflow and the height of every optional line, so the next compile drops just enough (usually 1 or 2 compiles).
+- The page is a box exactly one page tall whose gaps between sections, entries and bullets stretch a little, so the leftover space is spread evenly instead of sitting at the bottom.
+- Only your own lines are used (or an AI rewrite of one of your own bullets). Optional Profile fields: `skills.groups` (labeled skill rows like "Digital Design: ..."), `education[].location` and `education[].start`.
+- The review page shows the PDF and the Overleaf `.tex`. CLI: `npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme`.
+
+### Recruiters and hiring managers (Contacts page)
+Press **Find recruiters and hiring managers** on an application, or search any company on **Contacts**. Sources:
+
+| Source | Setup | What it finds |
+|---|---|---|
+| The job posting | none | named recruiters, recruiting inboxes |
+| [Hunter.io](https://hunter.io/api) | `HUNTER_API_KEY` (free plan: 25 searches/month) | names, titles, work emails with a confidence score |
+| [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` (metered) | public search results for LinkedIn profiles of university recruiters and managers in the role's field |
+| You | none | add anyone by hand; one-click LinkedIn people searches open in your own browser |
+
+The app **never logs in to or scrapes LinkedIn**. Each contact gets a match score (university recruiters and managers in the job's field rank highest), and the list can be downloaded as CSV.
+
+### LinkedIn note and email drafts
+Each contact gets a LinkedIn connection note (200 characters max) and an email (subject + body) built only from your Profile: your most relevant bullet for the role, and an ask that fits the person (process for recruiters, 15 minutes about the team for managers). With `ANTHROPIC_API_KEY` Claude writes them per person and role; without it, templates are used. **Nothing is ever sent.** Copy the text, or press **Open in email app** to get a prefilled draft you send yourself. Track status (connection sent, replied, ...) per contact.
+
+### Import from LinkedIn, GitHub and your portfolio (Profile page)
+- **LinkedIn:** upload the official data export ZIP (Settings → Data privacy → Get a copy of your data). Positions, Education, Projects, Skills and Profile are read. Or paste your profile text (needs an API key).
+- **GitHub:** your public, non-fork repos with a description become projects (`GITHUB_TOKEN` optional). With an API key, README facts add bullets.
+- **Portfolio:** reads your site (same-site pages about projects/experience, plus `data/resume.json` if present). Without an API key only links are imported.
+
+Every import is a preview first. **Add to profile** only adds what's missing; it never changes or removes what you wrote. AI-extracted bullets whose numbers aren't in the source are dropped.
+
+### CLI (also usable from an agent or swarm)
+```bash
+npm run cli -- import github <user> | portfolio <url> | linkedin <export.zip>   # saved for review on the Profile page
+npm run cli -- contacts "Acme" acme.com "FPGA Engineering Intern"            # find + save + draft (prints JSON)
+npm run cli -- drafts                                                          # (re)write pending drafts
+npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme
+```
+These commands only read the web, write to your database and write files. None of them sends a message or email. See [docs/agents.md](docs/agents.md) for running them from Claude Code or a ruflo swarm (optional).
 
 ## Private remote access without a payment card
 

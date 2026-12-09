@@ -30,3 +30,35 @@ alter table settings add column if not exists sheets_secret text not null defaul
 alter table settings add column if not exists sheets_url text;
 alter table settings add column if not exists sheets_synced_at timestamptz;
 alter table settings add column if not exists sheets_error text;
+-- Contacts list: recruiters and hiring managers per company, with LinkedIn note + email drafts (never sent by the app).
+alter table contacts add column if not exists company text;
+alter table contacts add column if not exists job_id uuid references jobs(id) on delete set null;
+alter table contacts add column if not exists email text;
+alter table contacts add column if not exists email_confidence int;
+alter table contacts add column if not exists source text;          -- job_description | hunter | search | manual
+alter table contacts add column if not exists source_url text;
+alter table contacts add column if not exists relevance int not null default 0;
+alter table contacts add column if not exists email_subject text;
+alter table contacts add column if not exists email_body text;
+alter table contacts add column if not exists draft_warnings text[];
+alter table contacts add column if not exists drafts_requested boolean not null default false;
+alter table contacts add column if not exists notes text;
+alter table contacts add column if not exists created_at timestamptz not null default now();
+alter table contacts add column if not exists updated_at timestamptz not null default now();
+create unique index if not exists contacts_company_name on contacts (lower(company), lower(name));
+create table if not exists contact_searches (
+  id uuid primary key default gen_random_uuid(),
+  company text not null, domain text, role text, job_id uuid references jobs(id) on delete set null,
+  status text not null default 'pending',   -- pending | done | failed
+  found int, notes text[], error text,
+  created_at timestamptz not null default now(), finished_at timestamptz
+);
+-- Profile import (GitHub, portfolio, LinkedIn export or paste). Results wait for you to merge them.
+create table if not exists profile_imports (
+  id uuid primary key default gen_random_uuid(),
+  source text not null,                     -- github | portfolio | linkedin_export | linkedin_paste
+  input text not null default '',
+  status text not null default 'pending',   -- pending | ready | failed | merged | dismissed
+  fragment jsonb, notes text[], error text,
+  created_at timestamptz not null default now(), finished_at timestamptz
+);

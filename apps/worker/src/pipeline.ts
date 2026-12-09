@@ -7,12 +7,13 @@ import type { Browser } from 'playwright';
 import { db, tx, type Profile } from '@autopilot/core';
 import { dryRun, type EngineDeps } from './apply/engine.ts';
 import { generatePacket, type PacketModel } from './packet/generate.ts';
-import { buildLatexResume, loadCompiler, pageCount } from './packet/latex-resume.ts';
+import { buildLatexResume, compileTex, loadCompiler, pageCount } from './packet/latex-resume.ts';
+import { fitResume } from './packet/onepage.ts';
 import { renderResumePdf, resumeHtml } from './packet/resume-render.ts';
 import { keywordAudit, packetResume } from './packet/resume-source.ts';
 import { putFile } from './storage.ts';
 
-export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser }
+export interface PipelineDeps extends EngineDeps { model: PacketModel; browser: Browser; compileTex?: (tex: string) => Promise<Buffer> }
 
 export async function buildPacket(appId: string, questions: string[], deps: PipelineDeps): Promise<number> {
   const { rows: [a] } = await db().query(
@@ -45,8 +46,22 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
     resumeNote = `LaTeX resume (${r.role} base, ${r.units} sections/lines) matched: ${r.matched.slice(0, 12).join(', ') || 'no keywords'}`;
     p.tailored_bullets = []; // the compiler only uses lines you wrote; no AI rewrites
   } else {
-    pdf = await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets));
-    resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, packetResume(profile, p.tailored_bullets));
+    // Built-in one-page LaTeX resume: ranked to the job, fitted to exactly one full page.
+    // If LaTeX can't be reached (offline, no pdflatex), fall back to the plain HTML resume.
+    const fitted = process.env.LATEX_COMPILER === 'off' ? null
+      : await fitResume({ profile, job: a, rewrites: p.tailored_bullets }, deps.compileTex ?? compileTex)
+        .catch((e: any) => { p.warnings.push(`LaTeX resume failed (${e?.message ?? e}); used the plain HTML resume instead.`); return null; });
+    if (fitted) {
+      pdf = fitted.pdf;
+      resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, fitted.tex);
+      resumeText = fitted.tex;
+      p.warnings.push(...fitted.warnings);
+      resumeNote = `LaTeX resume (one page, ${fitted.fontSize}pt, ${Math.round(fitted.fill * 100)}% natural fill`
+        + `${fitted.dropped.length ? `, left out ${fitted.dropped.length} least-relevant lines` : ''})`;
+    } else {
+      pdf = await renderResumePdf(deps.browser, resumeHtml(profile, p.tailored_bullets));
+      resumeTexPath = await putFile(`resumes/${appId}/v${v}.tex`, packetResume(profile, p.tailored_bullets));
+    }
   }
   resumePath = await putFile(`resumes/${appId}/v${v}.pdf`, pdf);
   const audit = keywordAudit(a.jd_text ?? '', profile, p.tailored_bullets, { resumeText, extraTerms });

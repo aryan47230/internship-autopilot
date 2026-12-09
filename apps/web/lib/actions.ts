@@ -192,3 +192,127 @@ export async function syncSheetNow() {
   await db().query(`update settings set sheets_synced_at = null, sheets_error = null`);
   revalidatePath('/settings');
 }
+
+// ---------- Contacts (drafts only: the app never sends a message or email) ----------
+
+export async function requestContactSearch(fd: FormData) {
+  await requireAuth();
+  const company = String(fd.get('company') ?? '').trim().slice(0, 200);
+  const domain = String(fd.get('domain') ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').slice(0, 200) || null;
+  const role = String(fd.get('role') ?? '').trim().slice(0, 200) || null;
+  const jobId = String(fd.get('job_id') ?? '');
+  if (!company) throw new Error('Enter a company');
+  if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Error('Domain looks wrong (example: stripe.com)');
+  await db().query(`insert into contact_searches (company, domain, role, job_id) values ($1, $2, $3, $4)`,
+    [company, domain, role, /^[0-9a-f-]{36}$/.test(jobId) ? jobId : null]);
+  revalidatePath('/contacts');
+  redirect(`/contacts?company=${encodeURIComponent(company)}`);
+}
+
+const cleanUrl = (v: FormDataEntryValue | null) => {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  const u = new URL(s);
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Links must start with https://');
+  return u.href;
+};
+const cleanEmail = (v: FormDataEntryValue | null) => {
+  const s = String(v ?? '').trim();
+  if (s && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw new Error('Email looks wrong');
+  return s || null;
+};
+const TYPES = ['recruiter', 'hiring_manager', 'engineer', 'other'];
+const CONTACT_STATUSES = ['drafted', 'connection_sent', 'accepted', 'messaged', 'emailed', 'replied', 'no_reply', 'not_relevant'];
+
+export async function addContact(fd: FormData) {
+  await requireAuth();
+  const name = String(fd.get('name') ?? '').trim().slice(0, 120);
+  const company = String(fd.get('company') ?? '').trim().slice(0, 200);
+  const type = String(fd.get('type') ?? 'other');
+  if (!name || !company || !TYPES.includes(type)) throw new Error('Enter a name, company and type');
+  await db().query(
+    `insert into contacts (company, name, title, type, email, linkedin_url, source, relevance, drafts_requested)
+     values ($1,$2,$3,$4,$5,$6,'manual',70,true)
+     on conflict (lower(company), lower(name)) do update set title = excluded.title, email = coalesce(excluded.email, contacts.email),
+       linkedin_url = coalesce(excluded.linkedin_url, contacts.linkedin_url), drafts_requested = true, updated_at = now()`,
+    [company, name, String(fd.get('title') ?? '').trim().slice(0, 200) || null, type, cleanEmail(fd.get('email')), cleanUrl(fd.get('linkedin_url'))]);
+  revalidatePath('/contacts');
+}
+
+export async function updateContact(id: string, fd: FormData) {
+  await requireAuth();
+  const status = String(fd.get('status') ?? 'drafted');
+  if (!CONTACT_STATUSES.includes(status)) throw new Error('Bad status');
+  await db().query(
+    `update contacts set connection_note = $2, email_subject = $3, email_body = $4, status = $5, email = $6, notes = $7,
+       sent_at = case when $5 in ('connection_sent','messaged','emailed') then coalesce(sent_at, now()) else sent_at end, updated_at = now()
+     where id = $1`,
+    [id, String(fd.get('linkedin_note') ?? '').slice(0, 300), String(fd.get('email_subject') ?? '').slice(0, 200),
+     String(fd.get('email_body') ?? '').slice(0, 5000), status, cleanEmail(fd.get('email')), String(fd.get('notes') ?? '').slice(0, 2000) || null]);
+  revalidatePath('/contacts');
+}
+
+export async function redraftContact(id: string) {
+  await requireAuth();
+  await db().query(`update contacts set drafts_requested = true where id = $1`, [id]);
+  revalidatePath('/contacts');
+}
+
+export async function deleteContact(id: string) {
+  await requireAuth();
+  await db().query(`delete from contacts where id = $1`, [id]);
+  revalidatePath('/contacts');
+}
+
+// ---------- Profile import ----------
+
+export async function requestImport(fd: FormData) {
+  await requireAuth();
+  const source = String(fd.get('source'));
+  const input = String(fd.get('input') ?? '').trim();
+  if (!['github', 'portfolio', 'linkedin_paste'].includes(source) || !input) throw new Error('Nothing to import');
+  if (source === 'portfolio') cleanUrl(input);
+  if (source === 'linkedin_paste' && input.length > 60_000) throw new Error('Paste is too long (60,000 characters max)');
+  await db().query(`insert into profile_imports (source, input) values ($1, $2)`, [source, input]);
+  revalidatePath('/profile');
+}
+
+/** LinkedIn's official data export (ZIP or individual CSVs). Parsed right here; nothing is sent anywhere. */
+export async function uploadLinkedInExport(fd: FormData) {
+  await requireAuth();
+  const { parseLinkedInExport, unzip } = await import('@autopilot/core/profile-import');
+  const files = new Map<string, Buffer>();
+  for (const f of fd.getAll('files')) {
+    if (!(f instanceof File) || !f.size) continue;
+    const buf = Buffer.from(await f.arrayBuffer());
+    if (/\.zip$/i.test(f.name)) for (const [k, v] of unzip(buf, (n) => /\.csv$/i.test(n))) files.set(k, v);
+    else if (/\.csv$/i.test(f.name)) files.set(f.name, buf);
+  }
+  if (!files.size) throw new Error('Choose the LinkedIn export ZIP (or its CSV files)');
+  const fragment = parseLinkedInExport(files);
+  await db().query(`insert into profile_imports (source, input, status, fragment, notes, finished_at) values ('linkedin_export', $1, 'ready', $2, $3, now())`,
+    [[...files.keys()].map((k) => k.split('/').pop()).join(', ').slice(0, 500), fragment,
+     [`Read ${files.size} CSV file(s). Positions, Education, Projects, Skills and Profile are used.`]]);
+  revalidatePath('/profile');
+}
+
+export async function mergeImport(id: string) {
+  await requireAuth();
+  const { mergeFragment } = await import('@autopilot/core/profile-import');
+  await tx('user', async (c) => {
+    const { rows: [imp] } = await c.query(`select * from profile_imports where id = $1 and status = 'ready' for update`, [id]);
+    if (!imp) throw new Error('Import not found or already handled');
+    const { rows: [p] } = await c.query(`select data from profile order by updated_at desc limit 1`);
+    if (!p) throw new Error('Save your profile once before merging imports');
+    const { profile } = mergeFragment(p.data, imp.fragment ?? {});
+    await c.query(`insert into profile (data) values ($1)`, [profile]);
+    await c.query(`update profile_imports set status = 'merged' where id = $1`, [id]);
+  });
+  revalidatePath('/profile');
+}
+
+export async function dismissImport(id: string) {
+  await requireAuth();
+  await db().query(`update profile_imports set status = 'dismissed' where id = $1`, [id]);
+  revalidatePath('/profile');
+}

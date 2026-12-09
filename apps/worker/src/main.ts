@@ -16,6 +16,8 @@ import { packetModelFromEnv } from './packet/generate.ts';
 import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
 import { sheetDue, syncSheet } from './sheets/mirror.ts';
+import { runPendingDrafts, runPendingSearches } from './contacts/run.ts';
+import { runPendingImports } from './import/run.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
@@ -85,6 +87,10 @@ export async function sweep() {
   for (const u of urls) {
     try { await manualAdd(u.url); await db().query(`update manual_queue set processed_at = now() where url = $1`, [u.url]); }
     catch (e: any) { await db().query(`update manual_queue set processed_at = now(), error = $2 where url = $1`, [u.url, String(e?.message ?? e)]); }
+  }
+  // 1d) Profile imports, contact searches and outreach drafts (drafts only: nothing is ever sent)
+  for (const [name, step] of [['imports', runPendingImports], ['contact searches', runPendingSearches], ['drafts', () => runPendingDrafts()]] as const) {
+    try { const n = await step(); if (n) log(name, n); } catch (e: any) { log(`${name} failed`, e?.message); }
   }
   // 2) approved → submit, respecting the random 30–120 s gap
   if (Date.now() < nextSubmitAt) return;
