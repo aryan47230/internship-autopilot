@@ -1,11 +1,40 @@
 @import "tailwindcss";
 :root { color-scheme: light dark; }
-body { @apply bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100; }
+body { @apply bg-white text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100; }
+
+@layer components {
+/* Surfaces */
 .card { @apply rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900; }
-.btn { @apply inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800; }
-.btn-primary { @apply rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50; }
-.btn-danger { @apply rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700; }
-.input { @apply w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-950; }
-.badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium; }
-th { @apply text-left text-xs font-semibold uppercase tracking-wide text-zinc-500; }
-td, th { @apply px-2 py-1.5 align-top; }
+.panel { @apply rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900; }
+.row { @apply flex items-center gap-4 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40; }
+.divide { @apply divide-y divide-zinc-100 dark:divide-zinc-800; }
+
+/* Type */
+.page-title { @apply text-2xl font-semibold tracking-tight; }
+.subtle { @apply text-sm text-zinc-500 dark:text-zinc-400; }
+.section-title { @apply text-sm font-semibold; }
+
+/* Buttons */
+.btn { @apply inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800; }
+.btn-primary { @apply inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50; }
+.btn-ghost { @apply inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100; }
+.btn-danger { @apply inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-zinc-900 dark:text-red-300; }
+
+/* Inputs */
+.input { @apply w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950; }
+label { @apply text-sm; }
+/* A label wrapping an input stacks its text above the field. */
+label:has(> .input) { @apply flex flex-col gap-1; }
+
+/* Pills */
+.badge { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium; }
+.pill { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300; }
+.tab { @apply inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-1 pb-2 text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100; }
+.tab-on { @apply border-zinc-900 text-zinc-900 dark:border-zinc-100 dark:text-zinc-100; }
+.count { @apply rounded-full bg-zinc-100 px-1.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300; }
+
+/* Tables */
+th { @apply px-3 py-2 text-left text-xs font-medium text-zinc-500; }
+td { @apply px-3 py-2.5 align-middle; }
+summary { @apply select-none; }
+}

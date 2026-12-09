@@ -7,11 +7,14 @@ import { sortWeightsFrom } from '@autopilot/core/quality';
 import { CopyButton } from '../review/[id]/copy';
 import { db } from '@/lib/db';
 import { ago } from '@/lib/format';
+import { PageHeader } from '../ui';
 
 export default async function Settings() {
   await requireAuth();
   const { rows: [s] } = await db().query(`select * from settings`);
-  const { rows: sources } = await db().query(`select * from sources order by coalesce(user_tier, default_tier), id`);
+  const { rows: sources } = await db().query(`select s.*, (select error from ingest_runs r where r.source = s.id order by started_at desc limit 1) as last_error,
+      (select count(*)::int from jobs where s.id = any(all_sources) and first_seen_anywhere > now() - interval '24 hours') as new24
+      from sources s order by coalesce(user_tier, default_tier), id`);
   const { rows: boards } = await db().query(`select * from watch_boards order by added_by, ats, board`);
   const prefs = prefsFrom(s.search_prefs);
   const fit = fitWeightsFrom(s.fit_weights);
@@ -19,8 +22,13 @@ export default async function Settings() {
   const fitSum = (['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics'] as const).reduce((a, k) => a + fit[k], 0);
   const TERMS = ['Spring 2027', 'Summer 2027', 'Fall 2027', 'Winter 2027', 'Spring 2028', 'Summer 2028'];
   return (
-    <div className="space-y-4">
-      <form action={saveSearch} className="card space-y-4 text-sm" id="search">
+    <div className="space-y-6">
+      <PageHeader title="Settings" />
+      <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-500">
+        {[['search', 'Job search'], ['ranking', 'Ranking'], ['picks', 'Daily picks'], ['limits', 'Submission limits'], ['sheets', 'Google Sheets'], ['sources', 'Sources'], ['boards', 'Career boards']].map(([id, l]) =>
+          <a key={id} href={`#${id}`} className="hover:text-zinc-900 dark:hover:text-zinc-100">{l}</a>)}
+      </nav>
+      <form action={saveSearch} className="panel space-y-6 p-5 text-sm" id="search">
         <section className="space-y-2">
           <h2 className="font-semibold">Job search</h2>
           <fieldset className="flex flex-wrap items-center gap-3"><legend className="mb-1 text-xs text-zinc-500">Terms you'll take</legend>
@@ -47,7 +55,7 @@ export default async function Settings() {
           <p className="text-xs text-zinc-500">Sponsorship flags only apply when Profile → work_authorization says you need sponsorship now or in the future.</p>
         </section>
 
-        <section className="space-y-2">
+        <section className="space-y-2 border-t border-zinc-100 pt-5 dark:border-zinc-800" id="ranking">
           <h2 className="font-semibold">Ranking weights</h2>
           <p className="text-xs text-zinc-500">Fit score: how well a job matches your Profile and resume, 0–100. Points per bucket (now {fitSum} total; they're scaled to 100, so only the proportions matter). The daily AI review uses the same weights.</p>
           <div className="grid gap-2 sm:grid-cols-4">
@@ -61,7 +69,7 @@ export default async function Settings() {
           </div>
         </section>
 
-        <section className="space-y-2">
+        <section className="space-y-2 border-t border-zinc-100 pt-5 dark:border-zinc-800" id="picks">
           <h2 className="font-semibold">Daily picks</h2>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex items-center gap-1"><input type="checkbox" name="picks_enabled" defaultChecked={s.picks_enabled} />Run every day</label>
@@ -76,17 +84,17 @@ export default async function Settings() {
         <button className="btn-primary">Save and rescore</button>
       </form>
 
-      <form action={saveSettings} className="card grid gap-3 text-sm sm:grid-cols-5">
+      <form action={saveSettings} className="panel grid gap-3 p-5 text-sm sm:grid-cols-5" id="limits">
         <h2 className="font-semibold sm:col-span-5">Submission limits (hard caps: 25/day, 3/hour per ATS, 30 s minimum gap)</h2>
         <label>Max per day<input name="max_per_day" type="number" defaultValue={s.max_per_day} max={25} className="input" /></label>
         <label>Max per hour per ATS<input name="max_per_hour_per_domain" type="number" defaultValue={s.max_per_hour_per_domain} max={3} className="input" /></label>
         <label>Min gap (s)<input name="min_gap_seconds" type="number" defaultValue={s.min_gap_seconds} min={30} className="input" /></label>
         <label>Max gap (s)<input name="max_gap_seconds" type="number" defaultValue={s.max_gap_seconds} className="input" /></label>
         <label>Target season year<input name="target_season" defaultValue={s.target_season} className="input" /></label>
-        <div><button className="btn">Save</button></div>
+        <div className="self-end"><button className="btn">Save</button></div>
       </form>
 
-      <section className="card space-y-2 text-sm" id="sheets">
+      <section className="panel space-y-2 p-5 text-sm" id="sheets">
         <h2 className="font-semibold">Google Sheets tracker</h2>
         {s.sheets_url
           ? <p>Your sheet: <a className="underline" href={s.sheets_url} target="_blank" rel="noreferrer">Internship Autopilot</a> · updates within a minute of any change ·
@@ -110,16 +118,17 @@ export default async function Settings() {
         {s.sheets_webhook_url && <form action={syncSheetNow}><button className="btn">Sync now</button></form>}
       </section>
 
-      <section className="card text-sm">
-        <h2 className="mb-2 font-semibold">Sources (override a tier to promote or demote a board)</h2>
-        <table className="w-full"><thead><tr><th>Source</th><th>Default tier</th><th>Your tier</th><th>Last ingest</th><th>Jobs found</th></tr></thead><tbody>
+      <section className="panel overflow-x-auto p-5 text-sm" id="sources">
+        <h2 className="font-semibold">Sources</h2>
+        <p className="mb-2 text-zinc-500">Where jobs come from. Set your own tier to promote or demote a source (1 is best).</p>
+        <table className="w-full"><thead><tr><th>Source</th><th>Default tier</th><th>Your tier</th><th>Last ingest</th><th>New (24h)</th><th>Jobs found</th><th>Last error</th></tr></thead><tbody>
           {sources.map((x) => (<tr key={x.id}><td>{x.label}</td><td>{x.default_tier}</td>
             <td className="flex gap-1">{[1, 2, 3, 4].map((t) => (<form key={t} action={setSourceTier.bind(null, x.id, x.user_tier === t ? null : t)}><button className={`badge border ${x.user_tier === t ? 'border-emerald-600 bg-emerald-50' : ''}`}>{t}</button></form>))}</td>
-            <td>{ago(x.last_ingested)}</td><td>{x.jobs_found ?? 0}</td></tr>))}
+            <td>{ago(x.last_ingested)}</td><td>{x.new24}</td><td>{x.jobs_found ?? 0}</td><td className="text-red-600">{x.last_error ?? ''}</td></tr>))}
         </tbody></table>
       </section>
 
-      <section className="card space-y-2 text-sm">
+      <section className="panel space-y-2 overflow-x-auto p-5 text-sm" id="boards">
         <h2 className="font-semibold">Company career boards watched ({boards.length})</h2>
         <p className="text-zinc-500">Polled every 2 hours for intern / co-op roles. Boards are added automatically when a job from that company shows up anywhere.</p>
         <form action={addBoard} className="flex flex-wrap gap-2">

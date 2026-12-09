@@ -3,6 +3,7 @@ import { deleteSavedAnswer, dismissImport, mergeImport, requestImport, uploadLin
 import { mergeFragment } from '@autopilot/core/profile-import';
 import { db } from '@/lib/db';
 import { ProfileEditor } from './editor';
+import { PageHeader } from '../ui';
 import example from '../../../../profile.example.json';
 
 export default async function ProfilePage() {
@@ -13,14 +14,15 @@ export default async function ProfilePage() {
   const links = p?.data?.links ?? {};
   const LABEL: Record<string, string> = { github: 'GitHub', portfolio: 'Portfolio', linkedin_export: 'LinkedIn export', linkedin_paste: 'LinkedIn (pasted)' };
   return (
-    <div className="space-y-4">
-      <section className="card space-y-2">
-        <h1 className="text-lg font-semibold">Profile</h1>
+    <div className="space-y-6">
+      <PageHeader title="Profile" subtitle="Your resumes, answers and messages are written only from this." />
+      <section className="panel space-y-3 p-5">
+        <h2 className="font-semibold">Your details</h2>
         <p className="text-sm text-zinc-500">Every generated answer comes only from this. Work authorization and EEO answers are used exactly as written here; leave an EEO field out to answer "Decline to self-identify".
           {p && <> Last saved {new Date(p.updated_at).toLocaleString()}.</>}</p>
         <ProfileEditor initial={JSON.stringify(p?.data ?? example, null, 2)} isExample={!p} />
       </section>
-      <section className="card space-y-3 text-sm">
+      <section className="panel space-y-3 p-5 text-sm">
         <h2 className="font-semibold">Import from LinkedIn, GitHub and your portfolio</h2>
         <p className="text-zinc-500">Imports are previewed here first. <b>Add to profile</b> only adds what's missing (new jobs, projects, bullets, skills, links); it never changes or removes what you wrote.
           Resumes, answers and outreach drafts are built from the Profile, so check imported bullets before you merge.</p>
@@ -55,7 +57,7 @@ export default async function ProfilePage() {
         {imports.map((imp) => {
           const preview = imp.status === 'ready' && p ? mergeFragment(p.data, imp.fragment ?? {}).changes : [];
           return (
-            <div key={imp.id} className="rounded border border-zinc-200 p-2 dark:border-zinc-800">
+            <div key={imp.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
               <div className="flex flex-wrap items-center gap-2"><b>{LABEL[imp.source] ?? imp.source}</b><span className="text-zinc-500">{imp.source === 'linkedin_paste' ? '' : imp.input}</span>
                 <span className="text-xs text-zinc-400">{new Date(imp.created_at).toLocaleString()}</span>
                 {imp.status === 'pending' && <span className="text-amber-700">Importing… refresh in a minute.</span>}
@@ -71,7 +73,7 @@ export default async function ProfilePage() {
             </div>);
         })}
       </section>
-      <section className="card space-y-2">
+      <section className="panel space-y-2 p-5">
         <h2 className="font-semibold">Saved answers ({saved.length})</h2>
         <p className="text-sm text-zinc-500">Reused verbatim whenever a form asks the same question. Add them from the review screen with "Remember this answer".</p>
         <ul className="divide-y divide-zinc-100 text-sm dark:divide-zinc-800">{saved.map((s) => (
