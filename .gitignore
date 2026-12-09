@@ -6,3 +6,4 @@ node_modules/
 storage/
 *.log
 apps/web/AGENTS.md
+*.tsbuildinfo
