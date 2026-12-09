@@ -7,3 +7,5 @@ export * from './jobs.ts';
 export * from './profile.ts';
 export * from './field.ts';
 export * from './sheets.ts';
+export * from './eligibility.ts';
+export * from './fit.ts';

@@ -1,6 +1,9 @@
 import { requireAuth } from '@/lib/auth';
 import { appsScriptSource } from '@autopilot/core/sheets';
-import { addBoard, saveSettings, saveSheetsUrl, setSourceTier, syncSheetNow } from '@/lib/actions';
+import { addBoard, saveSearch, saveSettings, saveSheetsUrl, setSourceTier, syncSheetNow } from '@/lib/actions';
+import { prefsFrom } from '@autopilot/core/eligibility';
+import { FIT_LABELS, fitWeightsFrom } from '@autopilot/core/fit';
+import { sortWeightsFrom } from '@autopilot/core/quality';
 import { CopyButton } from '../review/[id]/copy';
 import { db } from '@/lib/db';
 import { ago } from '@/lib/format';
@@ -10,8 +13,69 @@ export default async function Settings() {
   const { rows: [s] } = await db().query(`select * from settings`);
   const { rows: sources } = await db().query(`select * from sources order by coalesce(user_tier, default_tier), id`);
   const { rows: boards } = await db().query(`select * from watch_boards order by added_by, ats, board`);
+  const prefs = prefsFrom(s.search_prefs);
+  const fit = fitWeightsFrom(s.fit_weights);
+  const sort = sortWeightsFrom(s.sort_weights);
+  const fitSum = (['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics'] as const).reduce((a, k) => a + fit[k], 0);
+  const TERMS = ['Spring 2027', 'Summer 2027', 'Fall 2027', 'Winter 2027', 'Spring 2028', 'Summer 2028'];
   return (
     <div className="space-y-4">
+      <form action={saveSearch} className="card space-y-4 text-sm" id="search">
+        <section className="space-y-2">
+          <h2 className="font-semibold">Job search</h2>
+          <fieldset className="flex flex-wrap items-center gap-3"><legend className="mb-1 text-xs text-zinc-500">Terms you'll take</legend>
+            {TERMS.map((t) => <label key={t} className="flex items-center gap-1"><input type="checkbox" name="terms" value={t} defaultChecked={prefs.terms.includes(t)} />{t}</label>)}
+            <input name="extra_terms" placeholder="Other, e.g. Fall 2028" defaultValue={prefs.terms.filter((t) => !TERMS.includes(t)).join(', ')} className="input w-44" />
+          </fieldset>
+          <label className="flex items-center gap-1"><input type="checkbox" name="keep_unknown_term" defaultChecked={prefs.keep_unknown_term} />Keep jobs that don't say which term (most company boards don't). They get a "term not stated" tag.</label>
+          <fieldset className="flex flex-wrap items-center gap-3"><legend className="mb-1 text-xs text-zinc-500">Fields</legend>
+            <label className="flex items-center gap-1"><input type="checkbox" name="fields" value="cs" defaultChecked={prefs.fields.includes('cs')} />Computer science (SWE, security, infra)</label>
+            <label className="flex items-center gap-1"><input type="checkbox" name="fields" value="ece" defaultChecked={prefs.fields.includes('ece')} />ECE (hardware, RF, embedded, robotics)</label>
+            <label className="flex items-center gap-1"><input type="checkbox" name="fields" value="ds" defaultChecked={prefs.fields.includes('ds')} />Data science / AI / ML</label>
+          </fieldset>
+          <label className="flex items-center gap-1"><input type="checkbox" name="exclude_grad_only" defaultChecked={prefs.exclude_grad_only} />Hide roles open only to Master's or PhD students (bachelor's level only)</label>
+          <div className="flex flex-wrap gap-4">
+            <label>Roles that say "no visa sponsorship"
+              <select name="no_sponsorship" defaultValue={prefs.no_sponsorship} className="input">
+                <option value="flag">Keep them, flagged 🛂 (small logistics penalty)</option><option value="hide">Hide them</option>
+              </select></label>
+            <label>US-citizen / clearance-only roles
+              <select name="citizenship_only" defaultValue={prefs.citizenship_only} className="input">
+                <option value="flag">Keep them, flagged 🇺🇸</option><option value="hide">Hide them</option>
+              </select></label>
+          </div>
+          <p className="text-xs text-zinc-500">Sponsorship flags only apply when Profile → work_authorization says you need sponsorship now or in the future.</p>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="font-semibold">Ranking weights</h2>
+          <p className="text-xs text-zinc-500">Fit score: how well a job matches your Profile and resume, 0–100. Points per bucket (now {fitSum} total; they're scaled to 100, so only the proportions matter). The daily AI review uses the same weights.</p>
+          <div className="grid gap-2 sm:grid-cols-4">
+            {(Object.keys(FIT_LABELS) as (keyof typeof FIT_LABELS)[]).map((k) => (
+              <label key={k}>{FIT_LABELS[k]}<input name={`fit_${k}`} type="number" min={0} max={100} step={1} defaultValue={fit[k]} className="input" /></label>))}
+          </div>
+          <p className="text-xs text-zinc-500">Best match (Jobs page sort and daily picks), in %: fit vs. source quality, freshness and low competition.</p>
+          <div className="grid gap-2 sm:grid-cols-4">
+            {(['fit', 'quality', 'freshness', 'competition'] as const).map((k) => (
+              <label key={k}>{k[0].toUpperCase() + k.slice(1)}<input name={`sort_${k}`} type="number" min={0} max={100} step={5} defaultValue={Math.round(sort[k] * 100)} className="input" /></label>))}
+          </div>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="font-semibold">Daily picks</h2>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex items-center gap-1"><input type="checkbox" name="picks_enabled" defaultChecked={s.picks_enabled} />Run every day</label>
+            <label>After (hour, 0–23)<input name="picks_hour" type="number" min={0} max={23} defaultValue={s.picks_hour} className="input w-20" /></label>
+            <label>Time zone<input name="picks_tz" defaultValue={s.picks_tz} className="input w-44" /></label>
+            <label>How many<input name="picks_count" type="number" min={1} max={25} defaultValue={s.picks_count} className="input w-20" /></label>
+            <label className="flex items-center gap-1"><input type="checkbox" name="picks_email" defaultChecked={s.picks_email} />Email them to me (needs the Google Sheets tracker below)</label>
+          </div>
+          <p className="text-xs text-zinc-500">Each pick gets the weighted fit breakdown. With <code>ANTHROPIC_API_KEY</code> set, Claude also reviews it, drafts a cover letter and lists resume edits (about a cent per pick with the default model).
+            {s.sheets_webhook_url && (s.sheets_script_version ?? 1) < 2 && <span className="text-amber-700"> Your Sheets script is the old version: copy the script below again and redeploy it (Deploy → Manage deployments → edit → New version) to get the Daily Picks tab and the email.</span>}</p>
+        </section>
+        <button className="btn-primary">Save and rescore</button>
+      </form>
+
       <form action={saveSettings} className="card grid gap-3 text-sm sm:grid-cols-5">
         <h2 className="font-semibold sm:col-span-5">Submission limits (hard caps: 25/day, 3/hour per ATS, 30 s minimum gap)</h2>
         <label>Max per day<input name="max_per_day" type="number" defaultValue={s.max_per_day} max={25} className="input" /></label>

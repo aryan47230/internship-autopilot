@@ -62,3 +62,38 @@ create table if not exists profile_imports (
   fragment jsonb, notes text[], error text,
   created_at timestamptz not null default now(), finished_at timestamptz
 );
+
+-- Daily job search: terms / degree levels from structured lists, eligibility filter, weighted fit, daily picks.
+alter table jobs add column if not exists terms text[];             -- e.g. {Summer 2027} (SimplifyJobs gives these)
+alter table jobs add column if not exists degrees text[];           -- e.g. {Bachelor's,Master's}
+alter table jobs add column if not exists category text;            -- list's own category, e.g. "AI/ML/Data"
+alter table jobs add column if not exists filter_reason text;       -- why your search filters hide it (term, field, MS/PhD only, ...)
+alter table jobs add column if not exists flags text[];             -- shown on the card: "🛂 no sponsorship", "term not stated"
+alter table jobs add column if not exists fit_breakdown jsonb;      -- weighted fit buckets with evidence (packages/core/src/fit.ts)
+alter table settings add column if not exists search_prefs jsonb not null default '{}'::jsonb;   -- see eligibility.ts SearchPrefs
+alter table settings add column if not exists fit_weights jsonb not null default '{}'::jsonb;    -- see fit.ts FitWeights
+alter table settings add column if not exists picks_enabled boolean not null default true;
+alter table settings add column if not exists picks_hour int not null default 8;                 -- local hour for the daily picks run
+alter table settings add column if not exists picks_tz text not null default 'America/Chicago';
+alter table settings add column if not exists picks_count int not null default 10;
+alter table settings add column if not exists picks_ran_on date;
+alter table settings add column if not exists picks_requested_at timestamptz;
+alter table settings add column if not exists picks_email boolean not null default true;          -- email yourself the picks (through your Sheets script)
+alter table settings add column if not exists picks_emailed_on date;
+alter table settings add column if not exists sheets_script_version int;
+alter table settings add column if not exists rank_requested_at timestamptz;   -- search / weight settings changed: rescore every job  -- 2+ = script can write Daily Picks and email them
+create table if not exists daily_picks (
+  day date not null,
+  job_id uuid not null references jobs(id) on delete cascade,
+  rank int not null,
+  best_match real,
+  fit_score int,                     -- weighted fit at pick time
+  ai jsonb,                          -- AI review: score, buckets, gaps, cover letter, resume edits
+  ai_error text,
+  created_at timestamptz not null default now(),
+  primary key (day, job_id)
+);
+alter table sources add column if not exists etag text;               -- last ETag (+ terms) of a big list file, to skip unchanged downloads
+insert into sources (id, label, default_tier) values ('github-simplify', 'GitHub: SimplifyJobs internships (JSON)', 1) on conflict do nothing;
+-- The ECE/CS filter used to write hidden_reason; it now writes filter_reason so quality reasons survive.
+update jobs set hidden_reason = null where hidden_reason = 'not an ECE/CS role';

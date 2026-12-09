@@ -11,7 +11,7 @@ INGEST → TRIAGE → PACKET → DRY RUN → REVIEW → APPROVE → SUBMIT
 (auto)    (you)   (auto)    (auto)    (you)     (you)    (auto)
 ```
 
-1. **Ingest** (every 2 h): the [vanshb03/Summer2027-Internships](https://github.com/vanshb03/Summer2027-Internships) list (`README.md` + `OFFSEASON_README.md`, branch `dev`) and every Greenhouse / Lever / Ashby board on your watch list. Same role from several places = one job; the best-tier link wins. Any company seen on a known ATS gets its board watched automatically.
+1. **Ingest** (every 2 h): the [vanshb03/Summer2027-Internships](https://github.com/vanshb03/Summer2027-Internships) list (`README.md` + `OFFSEASON_README.md`, branch `dev`), the [SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships) JSON list (terms, degree levels and sponsorship included) and every Greenhouse / Lever / Ashby board on your watch list. Same role from several places = one job; the best-tier link wins. Any company seen on a known ATS gets its board watched automatically.
 2. **Triage** on the Jobs page: Shortlist, Skip, or ★ priority. Sorted by Best match (fit, source quality, freshness, competition).
 3. **Packet**: Claude writes answers, tailored bullets and outreach notes from your Profile only. A tailored resume PDF is rendered.
 4. **Dry run**: a real browser opens the form, fills every field, uploads the resume, screenshots it, and **does not submit**. Questions the packet missed trigger one regeneration; anything still unanswerable becomes "needs input".
@@ -87,7 +87,7 @@ Go to **Settings → Google Sheets tracker** and follow the four steps. It's all
 npm test   # needs a Postgres you can create databases on: TEST_DATABASE_ADMIN_URL, and Chrome/Chromium
 ```
 
-100 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop), the one-page resume fitter (with real pdflatex when installed), LinkedIn export parsing and profile merging, contact sources and drafts.
+128 tests: README parser against a snapshot of the real list, ATS parsers, dedupe and quality scoring, every safety rule, packet post-processing, and full browser runs against local Greenhouse / Lever / Ashby-style forms (dry run, refused-without-approval, refused-while-paused, submit, never-twice, form-changed → not submitted, CAPTCHA → stop), the one-page resume fitter (with real pdflatex when installed), LinkedIn export parsing and profile merging, contact sources and drafts, term / degree / sponsorship detection, weighted fit, the SimplifyJobs list and daily picks with the sheet and email.
 
 ## What's built
 
@@ -100,6 +100,17 @@ Phase 1 from the spec: schema + status-event trigger, ingest (vanshb03 lists, Gr
 - Supabase Auth and Storage (Phase 1 uses a single password and the VM disk)
 - noVNC remote login (only needed for Workday or opt-in connectors)
 - **Not planned:** logged-in LinkedIn / Handshake scraping (spec 14.4 session mode). Both sites' terms prohibit automated access and LinkedIn restricts accounts for it. Use their email alerts instead (Phase 2 alert-email ingest).
+
+## Job search filters, weighted fit and daily picks
+
+The app's version of the "n8n job search workflow" idea, without scraping LinkedIn.
+
+- **Filters** (Settings → Job search): terms you'll take (default Spring, Summer and Fall 2027), fields (CS, ECE, data science / AI), and bachelor's level only (Master's- or PhD-only postings are hidden, using SimplifyJobs' degree list, the title or the description). Filtered jobs are hidden, not deleted: tick **Show filtered out** on the Jobs page to see them and why.
+- **Visa sponsorship toggle**: when Profile says you need sponsorship now *or in the future*, roles that say they won't sponsor are **kept and flagged 🛂** by default (with a small logistics penalty), or hidden if you switch the setting. **Hide 🛂 no-sponsorship** on the Jobs page hides them for one search. US-citizen / clearance-only roles work the same way with 🇺🇸.
+- **Weighted fit** (0–100, every job, every scan, no API cost): skills and tools 40, relevant experience 25, responsibilities 15, education 10, domain 5, logistics 5, minus up to 10 for red flags. It compares the posting with your Profile (skills, experience, projects, coursework), the portfolio resume data and imported profile data. **Why fit N?** under each job shows every bucket's evidence. Change the weights under Settings → Ranking weights; **Best match** combines fit with source quality, freshness and competition using the second row of weights. Jobs known only by title get a rough score pulled toward 50 until the description arrives.
+- **Daily picks** (Picks page): every day after the hour you set, the top N new jobs by Best match that pass your filters. With `ANTHROPIC_API_KEY`, Claude reviews each one with the same weights, explains the score, lists gaps, drafts a cover letter and lists tagged resume edits (`[ADD]`, `[QUANTIFY]`, ...). They go to the Google Sheet's **Daily Picks** tab and, if you tick the box, to your own inbox through your Sheets script. Nothing is sent to employers and nothing is applied to: you still triage every pick. **Run picks now** runs it right away; `npm run cli picks` does the same from a terminal.
+
+If you set up the Sheets tracker before this, copy the script from Settings again and redeploy it (Deploy → Manage deployments → edit → New version) so it can write the Daily Picks tab and send the email. Google asks you to allow "send email as you" once.
 
 ## Generate a packet for a job you apply to manually
 

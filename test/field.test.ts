@@ -31,5 +31,5 @@ describe('portfolio fit score', () => {
     const swe = score({ role: 'Software Engineer Intern', jd_text: 'Run Kubernetes' }).fit!;
     expect(hw).toBeGreaterThan(swe);
   });
-  it('hides out-of-field roles', () => expect(score({ role: 'Marketing Intern' })).toEqual({ hidden: 'not an ECE/CS role', fit: null }));
+  it('hides out-of-field roles', () => expect(score({ role: 'Marketing Intern' })).toMatchObject({ hidden: 'not an ECE/CS role', fit: null }));
 });
