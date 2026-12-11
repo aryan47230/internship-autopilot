@@ -7,6 +7,7 @@ import { CompanyAvatar, FitBadge, JobActions, JobTabs, PageHeader } from '../ui'
 import { BEST_MATCH_SQL, POSTED_AT_SQL, SORT_WEIGHTS_LATERAL } from '@autopilot/core/quality';
 import { CATEGORIES, CATEGORY_LABELS, type Category } from '@autopilot/core/category';
 import { FitDetails } from './fit';
+import { FilterForm, PendingNote, SubmitButton } from './filters';
 
 type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -35,7 +36,8 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
   const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
   const needsSponsor = !!(prof?.data?.work_authorization?.needs_sponsorship_now || prof?.data?.work_authorization?.needs_sponsorship_future);
   // Settings → Job search decides whether "no sponsorship" roles are hidden (filter_reason) or kept with a 🛂 flag.
-  // ?sponsor=hide hides the flagged ones on this page only.
+  // ?sponsor=hide hides them on this page only: the 🛂 / 🇺🇸 markers from the lists, limits read from the JD
+  // (and shared across copies of the same posting) by the ranker, and US-citizen / clearance-only roles.
   const hideNoSponsor = one(sp.sponsor) === 'hide';
 
   const where: string[] = ['j.source_tier = any($1)'];
@@ -47,7 +49,8 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
   if (posted !== 'any') where.push(`${POSTED_AT_SQL} > now() - (${p(Number(posted))} || ' days')::interval`);
   if (q) where.push(`(j.company ilike ${p(`%${q}%`)} or j.role ilike $${params.length} or j.location ilike $${params.length})`);
   if (one(sp.ats)) where.push(`j.ats = ${p(one(sp.ats))}`);
-  if (hideNoSponsor) where.push(`not ('🛂 no sponsorship' = any(coalesce(j.flags, '{}')))`);
+  if (hideNoSponsor) where.push(`not (coalesce(j.no_sponsorship, false) or coalesce(j.citizenship_required, false)
+    or coalesce(j.flags, '{}') && array['🛂 no sponsorship', '🇺🇸 citizens only'])`);
   if (one(sp.term)) where.push(`${p(one(sp.term))} = any(j.terms)`);
   if (view === 'untriaged') where.push(`(a.id is null or a.status = 'new')`);
   else if (view === 'shortlisted') where.push(`a.status not in ('new','skipped')`);
@@ -64,11 +67,13 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
     ? `select * from (select ${cols}, row_number() over (partition by coalesce(j.job_category, 'other') order by ${SORTS[sort]}) as rn
          from ${from} where ${where.join(' and ')}) x where rn <= 8`
     : `select ${cols} from ${from} where ${where.join(' and ')} order by ${SORTS[sort]} limit 50 offset ${(page - 1) * 50}`;
-  const { rows: jobs } = await db().query(sql, params);
-  const { rows: [cnt] } = await db().query(`select count(*)::int as n from jobs j left join applications a on a.job_id = j.id where ${where.join(' and ')}`, params);
-  const { rows: catRows } = await db().query(
+  const [{ rows: jobs }, { rows: [cnt] }, { rows: catRows }] = await Promise.all([
+    db().query(sql, params),
+    db().query(`select count(*)::int as n from jobs j left join applications a on a.job_id = j.id where ${where.join(' and ')}`, params),
+    db().query(
     `select coalesce(j.job_category, 'other') as cat, count(*)::int as n, max(j.category_match)::int as match
-       from jobs j left join applications a on a.job_id = j.id where ${whereNoCat.join(' and ')} group by 1`, paramsNoCat);
+       from jobs j left join applications a on a.job_id = j.id where ${whereNoCat.join(' and ')} group by 1`, paramsNoCat),
+  ]);
   const catStats = catRows
     .filter((r) => (CATEGORIES as string[]).includes(r.cat))
     .sort((x, y) => (y.match ?? 0) - (x.match ?? 0) || y.n - x.n) as { cat: Category; n: number; match: number | null }[];
@@ -103,8 +108,8 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
                     {j.is_closed && <span className="pill">Closed</span>}
                     {(j.flags ?? []).map((f: string) => <span key={f} className={`badge ${flagCls(f)}`}
                       title={f.startsWith('🛂') ? 'The posting says it will not sponsor a visa. Check whether that covers only now or also after graduation.' : undefined}>{f}</span>)}
-                    {!(j.flags ?? []).length && j.no_sponsorship && <span className={`badge ${flagCls('🛂')}`}>🛂 no sponsorship</span>}
-                    {!(j.flags ?? []).length && j.citizenship_required && <span className={`badge ${flagCls('🇺🇸')}`}>🇺🇸 US citizenship</span>}
+                    {j.no_sponsorship && !(j.flags ?? []).some((f: string) => f.startsWith('🛂')) && <span className={`badge ${flagCls('🛂')}`}>🛂 no sponsorship</span>}
+                    {j.citizenship_required && !(j.flags ?? []).some((f: string) => f.startsWith('🇺🇸')) && <span className={`badge ${flagCls('🇺🇸')}`}>🇺🇸 citizens only</span>}
                     {j.hidden_reason && <span className="badge bg-red-50 text-red-700">{j.hidden_reason}</span>}
                     {j.filter_reason && <span className="badge bg-red-50 text-red-700">filtered: {j.filter_reason}</span>}
                   </div>
@@ -134,14 +139,15 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
       </PageHeader>
       <JobTabs current={view as 'untriaged' | 'shortlisted' | 'skipped' | 'all'} />
 
-      <form action="/jobs" className="mb-4 space-y-2">
+      {/* Keyed by the URL so "Clear filters" and back/forward reset the inputs to what the list shows. */}
+      <FilterForm key={new URLSearchParams(Object.entries(sp).flatMap(([k, v]) => many(v).map((x) => [k, x]))).toString()} className="mb-4 space-y-2">
         <input type="hidden" name="view" value={view} />
         <div className="grid gap-2 sm:grid-cols-[1fr_12rem_auto]">
           <input name="q" defaultValue={q} className="input" placeholder="Search company, role or city" />
           <select name="sort" defaultValue={sort} className="input">
             <option value="best">Best match</option><option value="recent">Most recent</option><option value="fit">Highest fit</option>
             <option value="competition">Least competition</option><option value="deadline">Deadline soonest</option><option value="source">Best source first</option></select>
-          <button className="btn-primary">Search</button>
+          <SubmitButton>Search</SubmitButton>
         </div>
         <details className="text-sm" open={activeFilters > 0}>
           <summary className="btn-ghost cursor-pointer px-1">Filters{activeFilters > 0 && <span className="count ml-1">{activeFilters}</span>}</summary>
@@ -155,12 +161,16 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
               <label className="flex items-center gap-1.5"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct company link only</label>
               <label className="flex items-center gap-1.5"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Include closed</label>
               <label className="flex items-center gap-1.5" title="Roles your search settings hide: outside ECE/CS/DS, wrong term, Master's/PhD only, ..."><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Include filtered out</label>
-              {needsSponsor && <label className="flex items-center gap-1.5" title="Roles that say they won't sponsor a visa. Your profile says you need sponsorship now or later."><input type="checkbox" name="sponsor" value="hide" defaultChecked={hideNoSponsor} />Hide roles with no visa sponsorship</label>}
+              {needsSponsor && <label className="flex items-center gap-1.5" title="Roles that say they won't sponsor a visa, or that need US citizenship, a green card or a security clearance. Your profile says you need sponsorship now or later."><input type="checkbox" name="sponsor" value="hide" defaultChecked={hideNoSponsor} />Hide roles with no visa sponsorship</label>}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
+              <SubmitButton className="btn">Apply filters</SubmitButton>
+              <PendingNote />
               <Link href={`/jobs?view=${view}`} className="ml-auto text-zinc-500 underline">Clear filters</Link>
             </div>
           </div>
         </details>
-      </form>
+      </FilterForm>
 
       {catStats.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Categories">

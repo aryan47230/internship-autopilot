@@ -14,6 +14,7 @@ import { db, randomGapMs, tx } from '@autopilot/core';
 import { dryRun, submit } from './apply/engine.ts';
 import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
+import { fillMissingJds } from './ingest/jd-fetch.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
@@ -51,6 +52,10 @@ async function ingestAll() {
   log('ingest start');
   log('github', JSON.stringify(await ingestGithub()));
   log('simplify', JSON.stringify(await ingestSimplify()));
+  // Rank right away so new list jobs show up filtered (term, field, 🛂/🇺🇸) without waiting for
+  // the few hundred company boards, then read the JDs the lists don't carry and rank again.
+  log('rank', JSON.stringify(await rescoreJobs()));
+  log('jds', JSON.stringify(await fillMissingJds()));
   log('boards', JSON.stringify(await ingestBoards()));
   log('rank', JSON.stringify(await rescoreJobs()));
 }

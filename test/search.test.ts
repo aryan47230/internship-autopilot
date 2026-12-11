@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { CITIZENSHIP_REAL, CLEAN_REAL, NO_SPONSORSHIP_REAL } from './fixtures/sponsorship-jds.ts';
 import { describe, expect, it } from 'vitest';
 import {
   buildCandidate, checkEligibility, DEFAULT_FIT_WEIGHTS, DEFAULT_PREFS, fitWeightsFrom, gradOnly, jobTerms, prefsFrom, scoreFit,
@@ -61,6 +62,31 @@ describe('sponsorship', () => {
   it('detects citizenship / clearance', () => {
     expect(sponsorshipSignals('Must be a U.S. citizen to be considered.').citizenship).toBe(true);
     expect(sponsorshipSignals('Ability to obtain a security clearance is required.').citizenship).toBe(true);
+  });  it.each([
+    'This role is not eligible for visa sponsorship.', 'We will not be able to provide sponsorship now or in the future.',
+    'Candidates who now or in the future require sponsorship will not be considered.', 'Applicants must not require visa sponsorship.',
+    'No H-1B sponsorship is offered for this role.', 'Visa sponsorship will not be provided.', 'We are not currently sponsoring visas.',
+    'Must have unrestricted authorization to work in the United States.', 'CPT/OPT candidates are not eligible for this internship.',
+    'We cannot accept F-1 students for this position.', "We can't sponsor work visas.",
+  ])('flags "%s"', (t) => expect(sponsorshipSignals(t).noSponsorship).toBe(true));
+  it.each([
+    'Requires U.S. citizenship.', 'Only U.S. citizens will be considered.', 'Must be a citizen of the United States.',
+    'Applicants must be US citizens.', 'US Citizenship Required', 'Ability to obtain and maintain a DoD Secret security clearance.',
+    'Active TS/SCI clearance required.', 'U.S. citizens or permanent residents only.',
+  ])('flags citizenship "%s"', (t) => expect(sponsorshipSignals(t).citizenship).toBe(true));
+  it.each([
+    'Do you now or in the future require visa sponsorship?', 'No security clearance required.', 'Minimum Clearance Required to Start: None',
+    'We do not discriminate on the basis of citizenship status.', 'Visa sponsorship is available for this role.',
+  ])('leaves "%s" alone', (t) => { const s = sponsorshipSignals(t); expect(s.noSponsorship || s.citizenship).toBe(false); });
+  it('notices postings that do sponsor', () => expect(sponsorshipSignals('Visa sponsorship is available for this role.').offers).toBe(true));
+});
+
+describe('sponsorship in real postings', () => {
+  it.each(Object.entries(NO_SPONSORSHIP_REAL))('%s: no sponsorship', (_, t) => expect(sponsorshipSignals(t).noSponsorship).toBe(true));
+  it.each(Object.entries(CITIZENSHIP_REAL))('%s: citizens / US persons only', (_, t) => expect(sponsorshipSignals(t).citizenship).toBe(true));
+  it.each(Object.entries(CLEAN_REAL))('%s: not flagged', (_, t) => {
+    const s = sponsorshipSignals(t);
+    expect({ ns: s.noSponsorship, ci: s.citizenship, quote: s.quote }).toEqual({ ns: false, ci: false, quote: undefined });
   });
 });
 

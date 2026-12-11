@@ -183,6 +183,7 @@ npm run cli -- import github <user> | portfolio <url> | linkedin <export.zip>   
 npm run cli -- contacts "Acme" acme.com "FPGA Engineering Intern"            # find + save + draft (prints JSON)
 npm run cli -- drafts                                                          # (re)write pending drafts
 npm run cli -- resume "FPGA Engineering Intern" jd.txt out.pdf Acme
+npm run cli -- jds 4000                                                        # read missing JDs for list jobs now (visa / citizenship check), then re-rank
 ```
 These commands only read the web, write to your database and write files. None of them sends a message or email. See [docs/agents.md](docs/agents.md) for running them from Claude Code or a ruflo swarm (optional).
 

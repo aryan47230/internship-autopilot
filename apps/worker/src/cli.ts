@@ -2,6 +2,7 @@
 import { closeDb, db, recordInboxEvents, tx } from '@autopilot/core';
 import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
 import { rescoreJobs } from './rank.ts';
+import { fillMissingJds } from './ingest/jd-fetch.ts';
 import { runDailyPicks } from './picks/run.ts';
 import { syncSheet } from './sheets/mirror.ts';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -22,10 +23,12 @@ try {
   if (cmd === 'ingest') {
     console.log(await ingestGithub());
     console.log(await ingestSimplify());
+    console.log(await fillMissingJds());
     console.log(await ingestBoards());
     console.log(await rescoreJobs());
   } else if (cmd === 'rank') console.log(await rescoreJobs());
   else if (cmd === 'picks') { console.log(await rescoreJobs()); console.log(await runDailyPicks()); }
+  else if (cmd === 'jds') { console.log(await fillMissingJds({ limit: Number(args[0] ?? 500) })); console.log(await rescoreJobs()); }
   else if (cmd === 'sheets') console.log(await syncSheet()); else if (cmd === 'ingest-github') console.log(await ingestGithub());
   else if (cmd === 'add' && args[0]) console.log(await manualAdd(args[0]));
   else if (cmd === 'watch' && args[1]) {
