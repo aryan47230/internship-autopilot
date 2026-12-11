@@ -10,6 +10,7 @@
  */
 import {
   buildCandidate, categoryAffinity, categoryInterestFrom, categoryMatch, checkEligibility, jobCategory, db, DEFAULT_FIT_WEIGHTS, DEFAULT_PREFS, fitWeightsFrom, prefsFrom, scoreFit,
+  shareSponsorship, sponsorshipSignals,
   type Category, type FitResult, type FitWeights, type Profile, type SearchPrefs,
 } from '@autopilot/core';
 import { loadCompiler } from './packet/latex-resume.ts';
@@ -60,7 +61,13 @@ export async function rescoreJobs() {
   const { ctx, compiler } = await loadScoreContext();
   const score = makeScorer(compiler, ctx);
   const { rows } = await db().query(
-    `select id, company, role, jd_text, location, season, terms, degrees, no_sponsorship, citizenship_required, pay, category from jobs where not is_closed`);
+    `select id, company, role, jd_text, location, season, terms, degrees, no_sponsorship, citizenship_required, pay, category, apply_url from jobs where not is_closed`);
+  // A limit stated on any copy of a posting (list marker or JD sentence) applies to every copy.
+  const shared = shareSponsorship(rows, (r) => {
+    const sig = sponsorshipSignals(r.jd_text);
+    return { noSponsorship: !!r.no_sponsorship || sig.noSponsorship, citizenship: !!r.citizenship_required || sig.citizenship };
+  });
+  rows.forEach((r, i) => { r.no_sponsorship = shared[i].noSponsorship; r.citizenship_required = shared[i].citizenship; });
   const cols = { id: [] as string[], h: [] as (string | null)[], f: [] as (number | null)[], fl: [] as string[], b: [] as (string | null)[], ns: [] as boolean[], ci: [] as boolean[], cat: [] as string[], cm: [] as number[] };
   for (const r of rows) {
     const s = score(r);

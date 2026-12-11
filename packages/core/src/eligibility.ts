@@ -136,27 +136,76 @@ export function gradOnly(job: { role: string; jd_text?: string | null; degrees?:
   return { gradOnly: false };
 }
 
+// Each pattern is tried sentence by sentence. Spelled out with real postings from the
+// vanshb03 / SimplifyJobs lists (Q2, Sonatype, Firefly, Stratolaunch, ...); see test/search.test.ts.
+const VISA = String.raw`(?:visa|immigration|employment|employer|work|h-?1b|h1-?b)`;
 const NO_SPONSOR = [
-  /\b(not|unable to|cannot|can ?not|won'?t|will not|do(es)? not|are not able to)\s+(provide\s+|offer\s+|support\s+)?(visa\s+|immigration\s+|employment\s+)?sponsor/i,
-  /\bno\s+(visa\s+|immigration\s+)?sponsorship\b/i,
-  /\bsponsorship\s+(is\s+)?not\s+(available|offered|provided)\b/i,
-  /\bwithout\s+(the\s+need\s+for\s+)?(current\s+or\s+future\s+|future\s+)?(visa\s+|employer\s+)?sponsorship\b/i,
-  /\b(cpt|opt|f-?1|h-?1b)\b[^.\n]{0,40}\b(not eligible|not accepted|not supported|cannot be considered)\b/i,
+  // "We are unable to sponsor", "does not provide visa sponsorship", "will not be able to offer sponsorship"
+  new RegExp(String.raw`\b(not|unable to|cannot|can ?not|can'?t|won'?t|no longer)\b(?:\s+(?:be|able|to|currently|now|at this time|provide|offer|support|consider|pursue|assist with|for|any|an?|the))*\s+(?:${VISA}[\s-]+)*sponsor`, 'i'),
+  // "no visa sponsorship", "no H-1B sponsorship (now or in the future)"
+  new RegExp(String.raw`\bno\s+(?:${VISA}[\s-]+)*sponsorship\b`, 'i'),
+  // "sponsorship is not available", "visa sponsorship will not be provided", "sponsorship isn't offered"
+  /\bsponsorship\s+(?:is|will|would|are)?\s*(?:not|n't|never)\s+(?:be\s+)?(?:available|offered|provided|considered|supported|possible)\b/i,
+  /\bsponsorship\s+is\s+unavailable\b/i,
+  // "not eligible for visa sponsorship"
+  new RegExp(String.raw`\b(?:not\s+|in)eligible\s+for\s+(?:${VISA}[\s-]+)*sponsorship\b`, 'i'),
+  // "authorized to work in the U.S. without sponsorship", "without the need for current or future employer sponsorship"
+  /\bwithout\b[^.\n]{0,50}\bsponsorship\b/i,
+  // "who now or in the future require sponsorship will not be considered", "must not require sponsorship"
+  /\b(?:now\s+or\s+in\s+the\s+future|now\s+or\s+future|currently\s+or\s+in\s+the\s+future|must\s+not|do(?:es)?\s+not|will\s+not)\s+(?:\w+\s+){0,3}?(?:require|need)s?\s+(?:\w+\s+){0,2}?sponsorship\b/i,
+  // "unrestricted authorization to work", "authorized to work ... on an unrestricted basis", "permanent work authorization"
+  /\bunrestricted\s+(?:(?:u\.?s\.?|united states|work|employment)\s+)*(?:work\s+)?authori[sz]ation\b|\bon\s+an?\s+unrestricted\s+basis\b|\bpermanent\s+(?:work|employment)\s+authori[sz]ation\b/i,
+  // "CPT/OPT candidates are not eligible", "we cannot accept F-1 students"
+  /\b(cpt|opt|f-?1|h-?1b|j-?1|student visas?)\b[^.\n]{0,50}\b(not eligible|ineligible|not accepted|not supported|not considered|cannot be considered|will not be considered)\b/i,
+  /\b(not|unable to|cannot)\s+(?:be\s+)?(?:able\s+to\s+)?(?:accept|hire|consider|support)\b[^.\n]{0,40}\b(cpt|opt|f-?1|h-?1b|j-?1|student visas?)\b/i,
 ];
 const CITIZEN = [
-  /\b(u\.?s\.?|united states)\s+citizen(ship)?\s+(is\s+)?(required|only)\b/i,
-  /\bmust\s+(be|have)\s+(a\s+)?(u\.?s\.?|united states)\s+citizen/i,
-  /\b(active|current|ability to obtain|eligible (to|for) (obtain|a))\b[^.\n]{0,30}\b(security\s+)?clearance\b/i,
-  /\b(itar|export control)\b[^.\n]{0,80}\b(u\.?s\.? person|citizen)/i,
+  // "U.S. citizenship is required", "US citizens only", "US Citizenship Required"
+  /\b(?:u\.?\s?s\.?|united states|american)\s+citizen(?:ship|s)?\s+(?:is\s+|status\s+is\s+)?(?:required|only|a\s+(?:must|requirement))\b/i,
+  // "requires U.S. citizenship", "Only U.S. citizens"
+  /\b(?:requires?|only)\s+(?:(?:u\.?\s?s\.?|united states|american)\s+)citizen/i,
+  // "must be a U.S. citizen (or green card holder)", "applicants must be US citizens", "must be a citizen of the United States"
+  /\bmust\s+(?:be|have|hold|possess)\s+(?:an?\s+)?(?:(?:u\.?\s?s\.?|united states|american)\s+citizen|citizen(?:ship)?\s+(?:of|in)\s+the\s+(?:u\.?\s?s\.?|united states))/i,
+  // "U.S. citizen or (lawful) permanent resident (is) required", "green card holders only"
+  /\b(?:citizens?|permanent residents?|green card holders?)\b[^.\n]{0,40}\b(?:required|only|eligible to apply)\b(?![^.\n]{0,20}\?)/i,
+  // "must be a U.S. person" (ITAR / EAR)
+  /\bmust\s+(?:be|qualify as)\s+an?\s+u\.?\s?s\.?\s+person\b/i,
+  /\b(itar|international traffic in arms|export[\s-]control(?:led|s)?)\b[^.\n]{0,120}\b(u\.?\s?s\.?\s+persons?|citizens?|permanent residents?)\b/i,
+  // Security clearance requirements
+  /\b(active|current|ability to (?:obtain|acquire|get)|able to (?:obtain|acquire)|eligib(?:le|ility) (?:to|for) (?:obtain|a|an)|must (?:obtain|hold|have|possess))\b[^.\n]{0,60}\b(security\s+)?clearance\b/i,
+  /\b(secret|top secret|ts\/sci|ts-sci|dod|doe\s+q|public trust)\s+(?:security\s+)?clearance\b[^.\n]{0,40}\b(required|needed|is a must)\b/i,
+  // Workday headers such as "Minimum Clearance Required to Start: Public Trust" (but not ": None")
+  /\bclearance\s+required(?:\s+to\s+start)?\s*:\s*(?!none\b|n\/?a\b|not\b)[a-z]/i,
+  /(?<!\bno\s+(?:security\s+)?|\bnot\s+(?:security\s+)?)\b(?:security\s+)?clearance\s+(?:is\s+)?required\b(?!\s*(?:to\s+start\s*)?:)/i,
+];
+// Sentences that only say what a company *doesn't* discriminate on, or that ask a question.
+const BOILERPLATE = /\b(without regard to|regardless of|discriminat|equal (?:employment )?opportunity|protected (?:status|characteristic)|may be required for (?:some|certain)|e-?verify)\b/i;
+const OFFERS = [
+  /\b(?:we|company|employer)\s+(?:will\s+|can\s+|do(?:es)?\s+)?(?:provide|offer|support|sponsor)s?\s+(?:\w+\s+){0,2}?(?:visa|h-?1b)?\s*sponsor/i,
+  /\b(?:visa|h-?1b|immigration)\s+sponsorship\s+(?:is\s+)?(?:available|offered|provided|possible)\b/i,
+  /\bopen to (?:candidates|applicants) (?:who|that) (?:will )?require sponsorship\b/i,
 ];
 
+function sentences(text: string): string[] {
+  // Split after "word." but not inside abbreviations such as "U.S." or "8 U.S.C.".
+  return text.split(/(?<=[!?;])\s+|(?<=[a-z0-9)]{2}\.)\s+|\n+|•/).map((s) => s.trim()).filter(Boolean);
+}
+
+function firstMatch(text: string, res: RegExp[]): string | undefined {
+  for (const s of sentences(text)) {
+    if (BOILERPLATE.test(s) || /\?\s*$/.test(s)) continue;
+    for (const re of res) { const m = s.match(re); if (m) return m[0]; }
+  }
+  return undefined;
+}
+
 /** Sponsorship / citizenship limits stated in a job description. */
-export function sponsorshipSignals(text: string | null | undefined): { noSponsorship: boolean; citizenship: boolean; quote?: string } {
-  const t = text ?? '';
-  const ns = NO_SPONSOR.map((re) => t.match(re)).find(Boolean);
-  const ci = CITIZEN.map((re) => t.match(re)).find(Boolean);
-  // "we sponsor visas" / "sponsorship available" next to a negative mention elsewhere: trust the negative only if it's explicit.
-  return { noSponsorship: !!ns, citizenship: !!ci, quote: (ns ?? ci)?.[0] };
+export function sponsorshipSignals(text: string | null | undefined): { noSponsorship: boolean; citizenship: boolean; offers: boolean; quote?: string } {
+  const t = (text ?? '').replace(/[‘’]/g, "'").replace(/ /g, ' ');
+  const ns = firstMatch(t, NO_SPONSOR);
+  const ci = firstMatch(t, CITIZEN);
+  const offers = !ns && !ci && sentences(t).some((s) => !/\?\s*$/.test(s) && OFFERS.some((re) => re.test(s)));
+  return { noSponsorship: !!ns, citizenship: !!ci, offers, quote: ns ?? ci };
 }
 
 export interface EligibilityInput {
@@ -208,4 +257,67 @@ export function checkEligibility(job: EligibilityInput, prefs: SearchPrefs, who:
     flags.push('🇺🇸 citizens only');
   }
   return out(null, cls.field);
+}
+
+/**
+ * One posting often shows up as several rows: the SimplifyJobs entry, the vanshb03 entry and the
+ * company's own board, each with a slightly different title or location string. Only one of them
+ * may carry the 🛂 / 🇺🇸 marker or the JD sentence, so the limit is shared across rows that are
+ * the same posting: same ATS job id, or same company + title + city.
+ */
+export function postingKeys(job: { company?: string | null; role: string; location?: string | null; apply_url?: string | null }): string[] {
+  const keys: string[] = [];
+  const u = postingUrlKey(job.apply_url);
+  if (u) keys.push(u);
+  if (job.company) {
+    const norm = (s: string) => s.toLowerCase()
+      .replace(/\b(inc|llc|ltd|corp|corporation|co|company|technologies|technology|labs|industries)\b\.?/g, ' ')
+      .replace(/\b(spring|summer|fall|autumn|winter|20\d\d|internships?|interns?|co-?ops?|usa?)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+    const city = norm((job.location ?? '').split(/[;|\n,]/)[0] ?? '');
+    const role = norm(job.role);
+    if (role) keys.push(`t:${norm(job.company)}|${role}|${city}`);
+  }
+  return keys;
+}
+
+/** The ATS's own id for a posting, from any of the URL shapes the lists and boards use. */
+export function postingUrlKey(url: string | null | undefined): string | null {
+  if (!url) return null;
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  const parts = u.pathname.split('/').filter(Boolean);
+  const gh = u.searchParams.get('gh_jid') ?? (host.endsWith('greenhouse.io') ? (u.searchParams.get('token') ?? parts[parts.indexOf('jobs') + 1]) : null);
+  if (gh && /^\d+$/.test(gh)) return `gh:${gh}`;
+  const uuid = parts.find((p) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p));
+  if (uuid && /lever\.co$/.test(host)) return `lever:${uuid.toLowerCase()}`;
+  if (uuid && host === 'jobs.ashbyhq.com') return `ashby:${uuid.toLowerCase()}`;
+  if (host.endsWith('myworkdayjobs.com') && parts.includes('job')) return `wd:${host.split('.')[0]}:${parts.at(-1)!.toLowerCase()}`;
+  return `url:${host}${u.pathname.replace(/\/(apply|application)\/?$/i, '').replace(/\/$/, '').toLowerCase()}`;
+}
+
+/**
+ * OR the sponsorship / citizenship limits across rows of the same posting. Returns, for each input
+ * row (same order), whether any row of its posting says no sponsorship / citizens only.
+ */
+export function shareSponsorship<T extends { company?: string | null; role: string; location?: string | null; apply_url?: string | null }>(
+  rows: T[], own: (row: T) => { noSponsorship: boolean; citizenship: boolean },
+): { noSponsorship: boolean; citizenship: boolean }[] {
+  const parent = rows.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const byKey = new Map<string, number>();
+  rows.forEach((r, i) => {
+    for (const k of postingKeys(r)) {
+      const j = byKey.get(k);
+      if (j === undefined) byKey.set(k, i); else parent[find(i)] = find(j);
+    }
+  });
+  const mine = rows.map(own);
+  const group = new Map<number, { noSponsorship: boolean; citizenship: boolean }>();
+  mine.forEach((m, i) => {
+    const g = group.get(find(i)) ?? { noSponsorship: false, citizenship: false };
+    group.set(find(i), { noSponsorship: g.noSponsorship || m.noSponsorship, citizenship: g.citizenship || m.citizenship });
+  });
+  return rows.map((_, i) => group.get(find(i))!);
 }

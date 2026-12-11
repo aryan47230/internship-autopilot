@@ -145,3 +145,4 @@ alter table resume_builds add column if not exists auto_template boolean not nul
 alter table resume_builds add column if not exists changes jsonb not null default '[]'::jsonb;     -- what Claude changed and why
 alter table resume_builds add column if not exists prompt_path text;    -- $0 mode: the prompt to paste into Claude chat
 alter table resume_builds add column if not exists pasted_reply text;   -- Claude chat's reply, pasted back on the Resumes page
+alter table jobs add column if not exists jd_fetched_at timestamptz;   -- when the worker last tried to read the JD of a list-only job
