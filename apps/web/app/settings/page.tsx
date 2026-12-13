@@ -1,6 +1,7 @@
 import { requireAuth } from '@/lib/auth';
 import { appsScriptSource } from '@autopilot/core/sheets';
-import { addBoard, saveSearch, saveSettings, saveSheetsUrl, setSourceTier, syncSheetNow } from '@/lib/actions';
+import { addBoard, saveResumeAi, saveSearch, saveSettings, saveSheetsUrl, setSourceTier, syncSheetNow } from '@/lib/actions';
+import { aiConfig, DEFAULT_MODELS, PROVIDER_LABELS, PROVIDERS } from '@autopilot/core/resume-ai';
 import { prefsFrom } from '@autopilot/core/eligibility';
 import { FIT_LABELS, fitWeightsFrom } from '@autopilot/core/fit';
 import { sortWeightsFrom } from '@autopilot/core/quality';
@@ -22,12 +23,14 @@ export default async function Settings() {
   const sort = sortWeightsFrom(s.sort_weights);
   const interest = categoryInterestFrom(s.search_prefs?.category_interest);
   const fitSum = (['skills', 'experience', 'responsibilities', 'education', 'domain', 'logistics'] as const).reduce((a, k) => a + fit[k], 0);
+  const ai = aiConfig(s.resume_ai);
+  const ollama = await ollamaStatus(ai.ollamaUrl);
   const TERMS = ['Spring 2027', 'Summer 2027', 'Fall 2027', 'Winter 2027', 'Spring 2028', 'Summer 2028'];
   return (
     <div className="space-y-6">
       <PageHeader title="Settings" />
       <nav className="-mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-500">
-        {[['search', 'Job search'], ['ranking', 'Ranking'], ['picks', 'Daily picks'], ['limits', 'Submission limits'], ['sheets', 'Google Sheets'], ['sources', 'Sources'], ['boards', 'Career boards']].map(([id, l]) =>
+        {[['search', 'Job search'], ['ranking', 'Ranking'], ['resume-ai', 'Resume AI'], ['picks', 'Daily picks'], ['limits', 'Submission limits'], ['sheets', 'Google Sheets'], ['sources', 'Sources'], ['boards', 'Career boards']].map(([id, l]) =>
           <a key={id} href={`#${id}`} className="hover:text-zinc-900 dark:hover:text-zinc-100">{l}</a>)}
       </nav>
       <form action={saveSearch} className="panel space-y-6 p-5 text-sm" id="search">
@@ -91,6 +94,47 @@ export default async function Settings() {
         <button className="btn-primary">Save and rescore</button>
       </form>
 
+      <form action={saveResumeAi} className="panel space-y-3 p-5 text-sm" id="resume-ai">
+        <h2 className="font-semibold">Resume AI</h2>
+        <p className="text-xs text-zinc-500">Which AI tailors your resumes (Resumes page, Tailor resume, and application packets). Every option may use only
+          your own resumes, Profile and master resume bank. With the free models, each bullet must cite the lines it rewrites, and any bullet with a number,
+          tool or claim that isn't in those lines is thrown out and replaced by your own wording. You also get the ATS keyword match, gaps and questions under "What changed".</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label>Provider
+            <select name="provider" defaultValue={s.resume_ai?.provider ?? ''} className="input">
+              <option value="">Automatic ({PROVIDER_LABELS[ai.provider]})</option>
+              {PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
+            </select></label>
+          <label>Model <span className="text-zinc-400">(empty = default)</span>
+            <input name="model" list="resume-ai-models" defaultValue={s.resume_ai?.model ?? ''} placeholder={ai.model || 'default'} className="input" /></label>
+          <label>Ollama address
+            <input name="ollama_url" defaultValue={s.resume_ai?.ollama_url ?? ''} placeholder={ai.ollamaUrl} className="input" /></label>
+          <datalist id="resume-ai-models">
+            {[...new Set([...ollama.models, DEFAULT_MODELS.ollama, 'qwen3:14b', 'llama3.1:8b', 'gemma3:12b', DEFAULT_MODELS.groq, 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', DEFAULT_MODELS.gemini])]
+              .map((m) => <option key={m} value={m} />)}
+          </datalist>
+        </div>
+        <ul className="space-y-0.5 text-xs">
+          <li>Now using: <b>{PROVIDER_LABELS[ai.provider]}</b>{ai.model && ai.provider !== 'chat' && ai.provider !== 'off' ? <> · <code>{ai.model}</code></> : null}</li>
+          <li>Ollama: {ollama.ok
+            ? <span className="text-emerald-700">running at {ai.ollamaUrl}, {ollama.models.length} model{ollama.models.length === 1 ? '' : 's'} installed{ollama.models.length ? ` (${ollama.models.slice(0, 6).join(', ')})` : ''}</span>
+            : <span className="text-zinc-500">not reachable at {ai.ollamaUrl}</span>}
+            {ai.provider === 'ollama' && ollama.ok && !ollama.models.some((m) => m === ai.model || m === `${ai.model}:latest`) && <span className="text-amber-700"> · "{ai.model}" isn't installed: run <code>ollama pull {ai.model}</code></span>}</li>
+          <li>Groq key (<code>GROQ_API_KEY</code>): {process.env.GROQ_API_KEY ? 'set' : 'not set'} · Gemini key (<code>GEMINI_API_KEY</code>): {process.env.GEMINI_API_KEY ? 'set' : 'not set'} · Claude key (<code>ANTHROPIC_API_KEY</code>): {process.env.ANTHROPIC_API_KEY ? 'set' : 'not set'}</li>
+        </ul>
+        <details className="text-xs text-zinc-600 dark:text-zinc-400">
+          <summary className="cursor-pointer">Set up a free model</summary>
+          <ol className="ml-5 mt-2 list-decimal space-y-1">
+            <li><b>Ollama (on this computer, private, no limits):</b> install it from <a className="underline" href="https://ollama.com/download" target="_blank" rel="noreferrer">ollama.com/download</a>, then in a terminal run <code>ollama pull {DEFAULT_MODELS.ollama}</code>.
+              About 5 GB; a resume takes about a minute with a GPU and several minutes without one. With 16 GB+ of GPU memory, <code>qwen3:14b</code> writes better.
+              If the app runs in Docker, set the address to <code>http://host.docker.internal:11434</code>.</li>
+            <li><b>Groq (free tier, fast):</b> make a key at <a className="underline" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a> and put <code>GROQ_API_KEY=...</code> in <code>.env</code>, then restart the app.</li>
+            <li><b>Gemini (free tier):</b> make a key at <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a> and put <code>GEMINI_API_KEY=...</code> in <code>.env</code>, then restart the app. Free-tier prompts may be used by Google to improve its models.</li>
+          </ol>
+        </details>
+        <button className="btn">Save</button>
+      </form>
+
       <form action={saveSettings} className="panel grid gap-3 p-5 text-sm sm:grid-cols-5" id="limits">
         <h2 className="font-semibold sm:col-span-5">Submission limits (hard caps: 25/day, 3/hour per ATS, 30 s minimum gap)</h2>
         <label>Max per day<input name="max_per_day" type="number" defaultValue={s.max_per_day} max={25} className="input" /></label>
@@ -150,4 +194,14 @@ export default async function Settings() {
       </section>
     </div>
   );
+}
+
+/** Is Ollama running, and which models does it have? (1.5 s timeout, never throws) */
+async function ollamaStatus(url: string): Promise<{ ok: boolean; models: string[] }> {
+  try {
+    const r = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(1500), cache: 'no-store' });
+    if (!r.ok) return { ok: false, models: [] };
+    const j = await r.json();
+    return { ok: true, models: (j?.models ?? []).map((m: any) => String(m?.name ?? '')).filter(Boolean) };
+  } catch { return { ok: false, models: [] }; }
 }

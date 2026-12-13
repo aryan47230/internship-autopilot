@@ -16,6 +16,7 @@ import * as z from 'zod/v4';
 import type { Profile } from '@autopilot/core';
 import { score, termsOf } from '../packet/onepage.ts';
 import type { Files } from './project.ts';
+import { skillsProblems } from './resume-bank.ts';
 import { bodyStart, plainText } from './tailor.ts';
 import type { TailorJob } from './tailor.ts';
 
@@ -60,12 +61,14 @@ Truth rules (these override everything else):
 - You may reword a bullet, merge two bullets about the same work, or shorten one, but every claim and every number must come from the fact bank. Keep numbers exactly as written.
 - The headline or title line under the name (if the template has one) must describe the student truthfully, e.g. their major and focus areas that the facts support. Never give them a job title they don't hold.
 - Keep the header (name, contact links) and education facts as they are.
+- The fact bank may include a MASTER RESUME BANK: every claim from all of the student's past resumes, grouped by role or project, with the most detailed wording kept. Use it for technical depth on the entries you show (part numbers, libraries, protocols, instruments, counts, metrics). A role or project found only there may be shown if it proves fit better. Follow its "Note:" lines about conflicting numbers.
 
 What to optimize:
 - Read the posting: what discipline is it (hardware/EE, embedded, software, ML, robotics, QA, ...), which skills and responsibilities matter, what kind of work (lab, debugging, systems).
 - Choose the experiences and projects that best prove fit for THIS role, including ones that appear only in another resume or the profile. Drop or shrink ones that don't help. Put the strongest evidence first. Awards and wins that the facts mention are strong evidence.
 - Rewrite bullets to lead with the work most relevant to the posting and use the posting's vocabulary where the facts support it. Action verb first, concrete result, no filler.
-- Reorder skill groups and items so the posting's skills come first; drop clearly irrelevant skills if space is tight.
+- Use the posting's exact phrases in bullets wherever the facts support them (e.g. "time-series data", "digital buses (SPI, I2C)", "test procedures", "lab equipment"), and say where each was done.
+- Skills section: only concrete technologies (languages, platforms and boards, buses and protocols, lab instruments, software and tools). Never list concepts or activities there (test procedures, test plans, debugging, characterization, calibration, data analysis); those belong in bullets. Every Skills item must also appear in a bullet or project line of this resume; drop any that don't. Posting's technologies first.
 - Stay about the same length as the template so it still fits on one page: roughly the same number of entries and bullets, bullets one to two lines each. In each list, most relevant bullet first.
 
 LaTeX rules:
@@ -154,11 +157,13 @@ export interface ResumePrompt { user: string; facts: string; preamble: string; t
 /** The request Claude gets (API or chat) and the fact bank its answer is checked against. */
 export function resumePrompt(template: Files, main: string, job: TailorJob, opts: {
   otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
+  /** Matching claims from the master resume bank (bankFacts), if you have one. */
+  bank?: string;
 } = {}): ResumePrompt {
   const flat = flattenMain(template, main);
   const { preamble, body, tail } = splitDocument(flat);
   const others = (opts.otherResumes ?? []).filter((o) => o.text.trim());
-  const facts = [body, ...others.map((o) => o.text), profileFacts(opts.profile)].join('\n');
+  const facts = [body, ...others.map((o) => o.text), profileFacts(opts.profile), opts.bank ?? ''].join('\n');
   const user = [
     `POSTING\nCompany: ${job.company}\nRole: ${job.role}\n\n${(job.jd_text ?? '(no description: use the title)').slice(0, 20000)}`,
     `TEMPLATE PREAMBLE (for reference: the commands you may use)\n${preamble.slice(0, 15000)}`,
@@ -166,6 +171,7 @@ export function resumePrompt(template: Files, main: string, job: TailorJob, opts
     'FACT BANK',
     ...others.map((o) => `--- Another resume of theirs: ${o.name} ---\n${o.text.slice(0, 15000)}`),
     `--- Profile ---\n${profileFacts(opts.profile) || '(empty)'}`,
+    ...(opts.bank?.trim() ? [`--- MASTER RESUME BANK (claims from all past resumes that match this posting) ---\n${opts.bank}`] : []),
   ].join('\n\n');
   return { user, facts, preamble, tail };
 }
@@ -184,14 +190,15 @@ export function applyAiBody(template: Files, main: string, prompt: ResumePrompt,
  * file (\input files inlined). Throws when the result can't be trusted; the caller falls back.
  */
 export async function aiTailor(template: Files, main: string, job: TailorJob, opts: {
-  model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null;
+  model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null; bank?: string;
 }): Promise<AiTailored> {
   const prompt = resumePrompt(template, main, job, opts);
   let out = await opts.model(RESUME_SYSTEM, prompt.user);
-  const problems = checkBody(out.body, prompt.facts);
+  // Skills problems only ask for one more try; the number and LaTeX checks are the hard gate.
+  const problems = [...checkBody(out.body, prompt.facts), ...skillsProblems(out.body)];
   if (problems.length) {
     out = await opts.model(RESUME_SYSTEM, `${prompt.user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
-      + 'Fix them: use only facts and numbers from the fact bank, and return only a balanced document body.');
+      + 'Fix them: use only facts and numbers from the fact bank, list only technologies used in your bullets under Skills, and return only a balanced document body.');
   }
   return applyAiBody(template, main, prompt, out);
 }

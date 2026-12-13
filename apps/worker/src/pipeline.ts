@@ -39,7 +39,7 @@ export async function buildPacket(appId: string, questions: string[], deps: Pipe
   let resumeZipPath: string | null = null;
   const extraTerms: string[] = [];
   // 1) The Overleaf resume (Resumes page) that best matches this job, copied and tailored to it
-  //    (by Claude from your own resumes and profile when ANTHROPIC_API_KEY is set).
+  //    (by the resume AI from Settings: a free model, Claude API, or local reorder and trim).
   const choice = process.env.LATEX_COMPILER === 'off' ? null : await chooseTemplate(a, profile);
   const template = choice?.chosen;
   const fromTemplate = choice && await tailorForJob(choice, a, { profile, rewrites: p.tailored_bullets })
