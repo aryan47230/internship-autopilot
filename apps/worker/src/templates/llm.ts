@@ -131,21 +131,27 @@ export async function readOllamaStream(res: Response): Promise<string> {
  * OpenAI-compatible chat completions (Groq, Gemini's /v1beta/openai endpoint) with a JSON-schema
  * response_format. If the provider refuses the schema for this model, retries once in JSON mode.
  */
-export function openAiCompatJson(c: { baseUrl: string; apiKey: string; model: string; label: string; strict?: boolean }, f: Fetch = fetch): JsonModel {
+export function openAiCompatJson(c: { baseUrl: string; apiKey: string; model: string; label: string; strict?: boolean;
+  /** "low" keeps thinking models (Gemini 3, gpt-oss) quick; the task is rewriting, not reasoning. */
+  reasoningEffort?: string }, f: Fetch = fetch): JsonModel {
   return async ({ system, user, schema, name }) => {
+    let effort = c.reasoningEffort;
     const call = async (format: object) => {
       const res = await f(`${c.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST', signal: AbortSignal.timeout(5 * 60_000),
         headers: { 'content-type': 'application/json', authorization: `Bearer ${c.apiKey}` },
         body: JSON.stringify({
-          model: c.model, temperature: 0.2, response_format: format,
+          model: c.model, temperature: 0.2, response_format: format, ...(effort ? { reasoning_effort: effort } : {}),
           messages: [{ role: 'system', content: system }, { role: 'user', content: withSchema(user, schema) }],
         }),
       });
       const text = await res.text();
       return { ok: res.ok, status: res.status, text };
     };
-    let r = await call({ type: 'json_schema', json_schema: { name, schema, ...(c.strict ? { strict: true } : {}) } });
+    const jsonSchema = { type: 'json_schema', json_schema: { name, schema, ...(c.strict ? { strict: true } : {}) } };
+    let r = await call(jsonSchema);
+    // A model that has no reasoning setting: ask again without it.
+    if (!r.ok && r.status === 400 && effort && /reasoning/i.test(r.text)) { effort = undefined; r = await call(jsonSchema); }
     if (!r.ok && r.status === 400 && /schema|response_format|json/i.test(r.text)) r = await call({ type: 'json_object' });
     if (!r.ok) {
       if (r.status === 429) throw new Error(`${c.label} free-tier limit reached; wait a minute or switch provider in Settings`);
@@ -162,10 +168,11 @@ export function jsonModelFor(c: AiConfig, f: Fetch = fetch): JsonModel | null {
   if (c.provider === 'ollama') return ollamaJson(c, f);
   if (c.provider === 'groq' && process.env.GROQ_API_KEY) {
     return openAiCompatJson({ baseUrl: 'https://api.groq.com/openai/v1', apiKey: process.env.GROQ_API_KEY, model: c.model, label: 'Groq',
-      strict: /gpt-oss|qwen3/.test(c.model) }, f);
+      strict: /gpt-oss|qwen3/.test(c.model), reasoningEffort: /gpt-oss/.test(c.model) ? 'low' : undefined }, f);
   }
   if (c.provider === 'gemini' && process.env.GEMINI_API_KEY) {
-    return openAiCompatJson({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: c.model, label: 'Gemini' }, f);
+    return openAiCompatJson({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: process.env.GEMINI_API_KEY, model: c.model, label: 'Gemini',
+      reasoningEffort: /gemini-(2\.5|[3-9])/.test(c.model) ? 'low' : undefined }, f);
   }
   return null;
 }

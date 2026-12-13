@@ -145,9 +145,12 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
   const free = cfg && FREE_PROVIDERS.includes(cfg.provider) ? providerName(cfg) : opts.json ? 'Free model' : null;
   if (json) {
     try {
+      const t0 = Date.now();
       const ai = await freeTailor(chosen.files, chosen.main_file, job,
         { json, bank: loadResumeBank(), profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
+      const t1 = Date.now();
       const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
+      log(`resume: ${free} ${((t1 - t0) / 1000).toFixed(1)} s, fit and compile ${((Date.now() - t1) / 1000).toFixed(1)} s (${t.compiles} compile${t.compiles === 1 ? '' : 's'})`);
       return { ...t, ai: true, changes: ai.changes, provider: free ?? 'Free model' };
     } catch (e: any) {
       log('free resume model failed, using local tailoring', e?.message);
