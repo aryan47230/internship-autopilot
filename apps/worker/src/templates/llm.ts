@@ -36,34 +36,95 @@ const withSchema = (user: string, schema: object) =>
 type Fetch = typeof fetch;
 
 /**
+ * fetch() over node:http(s) with no headers or body timeout. Node's built-in fetch gives up after
+ * 5 minutes without response headers (UND_ERR_HEADERS_TIMEOUT), which a local model on a CPU or a
+ * small GPU easily needs just to load and read a long prompt. `signal` still caps the whole call.
+ */
+export const patientFetch: Fetch = (async (input: string | URL, init: RequestInit = {}) => {
+  const url = new URL(String(input));
+  const mod = url.protocol === 'https:' ? await import('node:https') : await import('node:http');
+  const { Readable } = await import('node:stream');
+  return await new Promise<Response>((resolve, reject) => {
+    const req = mod.request(url, { method: init.method ?? 'GET', headers: init.headers as Record<string, string> }, (res) => {
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) if (v != null) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+      resolve(new Response(Readable.toWeb(res) as ReadableStream, { status: res.statusCode ?? 0, headers }));
+    });
+    req.on('error', reject);
+    init.signal?.addEventListener('abort', () => req.destroy(Object.assign(new Error('timed out'), { code: 'ABORT_ERR' })), { once: true });
+    if (init.body != null) req.write(init.body as string);
+    req.end();
+  });
+}) as Fetch;
+
+/**
  * Ollama on your computer: POST /api/chat with `format` set to the JSON schema (Ollama turns it
  * into a grammar, so even small models answer in the right shape). Low temperature and a large
- * enough context window for the evidence.
+ * enough context window for the evidence. The answer is streamed, so a slow model never looks like
+ * a dead connection, and thinking is turned off (qwen3 would otherwise think for minutes first).
  */
-export function ollamaJson(c: { model: string; ollamaUrl: string }, f: Fetch = fetch): JsonModel {
+export function ollamaJson(c: { model: string; ollamaUrl: string }, f: Fetch = patientFetch): JsonModel {
   return async ({ system, user, schema }) => {
-    let res: Response;
-    try {
-      res = await f(`${c.ollamaUrl}/api/chat`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        signal: AbortSignal.timeout(15 * 60_000),
-        body: JSON.stringify({
-          model: c.model, stream: false, format: schema,
-          options: { temperature: 0.2, num_ctx: 16384 },
-          messages: [{ role: 'system', content: system }, { role: 'user', content: withSchema(user, schema) }],
-        }),
-      });
-    } catch (e: any) {
-      throw new Error(`Ollama is not reachable at ${c.ollamaUrl} (${e?.cause?.code ?? e?.message ?? e}). Start the Ollama app, then try again.`);
+    const call = async (think: boolean) => {
+      let res: Response;
+      try {
+        res = await f(`${c.ollamaUrl}/api/chat`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          signal: AbortSignal.timeout(20 * 60_000),
+          body: JSON.stringify({
+            model: c.model, stream: true, format: schema, ...(think ? {} : { think: false }),
+            options: { temperature: 0.2, num_ctx: 16384 },
+            messages: [{ role: 'system', content: system }, { role: 'user', content: withSchema(user, schema) }],
+          }),
+        });
+      } catch (e: any) {
+        if (e?.code === 'ABORT_ERR' || e?.name === 'TimeoutError') throw new Error(`Ollama (${c.model}) took over 20 minutes; try a smaller model or Groq/Gemini`);
+        throw new Error(`Ollama is not reachable at ${c.ollamaUrl} (${e?.cause?.code ?? e?.code ?? e?.message ?? e}). Start the Ollama app, then try again.`);
+      }
+      return res;
+    };
+    let res = await call(false);
+    if (res.status === 400) {
+      const t = await res.text();
+      // Older Ollama, or a model that rejects the think flag: ask again without it.
+      if (/think/i.test(t)) res = await call(true);
+      else throw new Error(`Ollama: HTTP 400 ${t.slice(0, 200)}`);
     }
-    const text = await res.text();
     if (!res.ok) {
+      const text = await res.text();
       if (res.status === 404 && /not found/i.test(text)) throw new Error(`Ollama has no model "${c.model}". Run: ollama pull ${c.model}`);
       throw new Error(`Ollama: HTTP ${res.status} ${text.slice(0, 200)}`);
     }
-    const j = JSON.parse(text);
-    return parseJsonReply(String(j?.message?.content ?? ''));
+    return parseJsonReply(await readOllamaStream(res));
   };
+}
+
+/** Joins the message text of Ollama's streamed answer (one JSON object per line). Also reads a non-streamed answer. */
+export async function readOllamaStream(res: Response): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const dec = new TextDecoder();
+  let buf = '', out = '';
+  const line = (l: string) => {
+    if (!l.trim()) return;
+    const j = JSON.parse(l);
+    if (j?.error) throw new Error(`Ollama: ${String(j.error).slice(0, 200)}`);
+    out += String(j?.message?.content ?? '');
+  };
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) { line(buf.slice(0, nl)); buf = buf.slice(nl + 1); }
+    }
+  } catch (e: any) {
+    if (e?.code === 'ABORT_ERR' || e?.name === 'TimeoutError' || /aborted|timed out/i.test(String(e?.message))) throw new Error('Ollama took over 20 minutes; try a smaller model or Groq/Gemini');
+    throw e;
+  }
+  line(buf + dec.decode());
+  return out;
 }
 
 /**

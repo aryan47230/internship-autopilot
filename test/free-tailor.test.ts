@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import {
@@ -57,8 +59,41 @@ describe('resume AI settings', () => {
     const out = await ollamaJson({ model: 'qwen3:8b', ollamaUrl: 'http://localhost:11434' }, f)({ system: 'S', user: 'U', schema: { type: 'object' }, name: 'x' });
     expect(out).toEqual({ ok: true });
     expect(sent.url).toBe('http://localhost:11434/api/chat');
-    expect(sent.body).toMatchObject({ model: 'qwen3:8b', stream: false, format: { type: 'object' } });
+    expect(sent.body).toMatchObject({ model: 'qwen3:8b', stream: true, think: false, format: { type: 'object' } });
     expect(sent.body.messages[0]).toEqual({ role: 'system', content: 'S' });
+  });
+
+  it('reads Ollama\'s streamed answer, split anywhere', async () => {
+    const lines = ['{"message":{"content":"{\\"a\\":"}}', '{"message":{"content":"[1,2]}"}}', '{"done":true,"message":{"content":""}}'].join('\n') + '\n';
+    const chunks = [lines.slice(0, 7), lines.slice(7, 40), lines.slice(40)];
+    const f = (async () => new Response(new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); } }))) as any;
+    expect(await ollamaJson({ model: 'm', ollamaUrl: 'http://x' }, f)({ system: '', user: '', schema: {}, name: 'x' })).toEqual({ a: [1, 2] });
+    const err = (async () => new Response('{"error":"model requires more system memory (9 GiB) than is available"}\n')) as any;
+    await expect(ollamaJson({ model: 'm', ollamaUrl: 'http://x' }, err)({ system: '', user: '', schema: {}, name: 'x' })).rejects.toThrow(/more system memory/);
+  });
+
+  it('asks again without the think flag when Ollama rejects it', async () => {
+    const bodies: any[] = [];
+    const f = (async (_u: string, init: any) => { const b = JSON.parse(init.body); bodies.push(b);
+      return 'think' in b ? new Response('{"error":"invalid think value"}', { status: 400 }) : new Response('{"message":{"content":"{}"}}'); }) as any;
+    expect(await ollamaJson({ model: 'llama3.1:8b', ollamaUrl: 'http://x' }, f)({ system: '', user: '', schema: {}, name: 'x' })).toEqual({});
+    expect(bodies.map((b) => 'think' in b)).toEqual([true, false]);
+  });
+
+  it('talks to a real HTTP server that is slow to answer (no fetch headers timeout)', async () => {
+    const server = createServer((req, res) => {
+      let body = ''; req.on('data', (d) => { body += d; });
+      req.on('end', () => setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+        res.write(`{"message":{"content":"{\\"model\\":\\"${JSON.parse(body).model}\\""}}\n`);
+        setTimeout(() => res.end('{"message":{"content":"}"},"done":true}\n'), 30);
+      }, 50));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      expect(await ollamaJson({ model: 'qwen3:8b', ollamaUrl: `http://127.0.0.1:${port}` })({ system: '', user: '', schema: {}, name: 'x' })).toEqual({ model: 'qwen3:8b' });
+    } finally { server.close(); }
   });
 
   it('explains a missing Ollama model or a stopped Ollama', async () => {
