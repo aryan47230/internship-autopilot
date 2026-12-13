@@ -96,6 +96,16 @@ describe('resume AI settings', () => {
     } finally { server.close(); }
   });
 
+  it('asks thinking models for low reasoning effort, and drops it when a model has none', async () => {
+    const sent: any[] = [];
+    const f = (async (_u: string, init: any) => { const b = JSON.parse(init.body); sent.push(b);
+      return b.reasoning_effort ? new Response('{"error":{"message":"reasoning_effort is not supported by this model"}}', { status: 400 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":1}' } }] })); }) as any;
+    const m = openAiCompatJson({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'gemini-3.8-flash', label: 'Gemini', reasoningEffort: 'low' }, f);
+    expect(await m({ system: '', user: '', schema: {}, name: 'n' })).toEqual({ ok: 1 });
+    expect(sent.map((b) => [b.reasoning_effort, b.response_format.type])).toEqual([['low', 'json_schema'], [undefined, 'json_schema']]);
+  });
+
   it('explains a missing Ollama model or a stopped Ollama', async () => {
     const missing = (async () => new Response('{"error":"model \\"qwen3:8b\\" not found, try pulling it first"}', { status: 404 })) as any;
     await expect(ollamaJson({ model: 'qwen3:8b', ollamaUrl: 'http://x' }, missing)({ system: '', user: '', schema: {}, name: 'x' })).rejects.toThrow(/ollama pull qwen3:8b/);
@@ -167,10 +177,9 @@ describe('free model tailoring', () => {
     const calls: { name: string; user: string }[] = [];
     const model: JsonModel = async ({ name, user }) => {
       calls.push({ name, user });
-      if (name === 'ats_keywords') return { required: ['SystemVerilog testbenches', 'FPGA', 'Python', 'timing reports', 'Kubernetes'], preferred: ['RISC-V', 'UART'] };
       const e = (k: string, bullets: { sources: string[]; text: string }[]) => ({ entry: k, bullets });
-      if (calls.filter((c) => c.name === 'tailored_bullets').length === 1) {
-        return { entries: [
+      if (name === 'tailored_resume') {
+        return { required: ['SystemVerilog testbenches', 'FPGA', 'Python', 'timing reports', 'Kubernetes'], preferred: ['RISC-V', 'UART'], entries: [
           e('E1', [
             { sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' },
             { sources: ['E1.2'], text: 'Scripted a Python tool that turns 2 GB of FPGA timing reports into dashboards' },
@@ -197,12 +206,14 @@ describe('free model tailoring', () => {
       ], questions: [] };
     };
     const r = await freeTailor(project(), 'main.tex', job, { json: model, bank });
-    expect(calls.map((c) => c.name)).toEqual(['ats_keywords', 'tailored_bullets', 'tailored_bullets']);
+    // One call for keywords and bullets, one retry for the entries with rejected bullets.
+    expect(calls.map((c) => c.name)).toEqual(['tailored_resume', 'tailored_bullets']);
     // Only the posting text and evidence go to the model, not the benefits section.
-    expect(calls[1].user).not.toContain('free lunch');
-    expect(calls[1].user).toContain('[E1.4] Ran 170 SystemVerilog regression tests');
-    expect(calls[2].user).toMatch(/REJECTED[\s\S]*numbers not in the cited evidence: 500/);
-    expect(calls[2].user).not.toContain('### E2');
+    expect(calls[0].user).not.toContain('free lunch');
+    expect(calls[0].user).toContain('[E1.4] Ran 170 SystemVerilog regression tests');
+    expect(calls[1].user).toMatch(/REJECTED[\s\S]*numbers not in the cited evidence: 500/);
+    expect(calls[1].user).toContain('Required: SystemVerilog testbenches; FPGA; Python; timing reports\n');
+    expect(calls[1].user).not.toContain('### E2');
     const main = r.files.get('main.tex')!.toString();
     expect(main).toContain('\\resumeItem{Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs}');
     expect(main).toContain('\\resumeItem{Scripted a Python tool');
@@ -222,8 +233,7 @@ describe('free model tailoring', () => {
 
   it('tailorForJob uses the free model and falls back with a clear warning', async () => {
     const chosen: ReadyTemplate = { id: 'hw', name: 'Hardware', main_file: 'main.tex', dir: 'x', files: project(), text: flattenMain(project(), 'main.tex'), isDefault: true };
-    const good: JsonModel = async ({ name }) => name === 'ats_keywords' ? { required: ['FPGA'], preferred: [] }
-      : { entries: [{ entry: 'E1', bullets: [{ sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' }] }], questions: [] };
+    const good: JsonModel = async () => ({ required: ['FPGA'], preferred: [], entries: [{ entry: 'E1', bullets: [{ sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' }] }], questions: [] });
     const t = await tailorForJob({ chosen, others: [] }, job, { json: good, compile: onePage });
     expect(t.ai).toBe(true);
     expect(tailorNote('Hardware', t)).toMatch(/Free model tailored your Overleaf resume "Hardware".*checked against your own resumes/);

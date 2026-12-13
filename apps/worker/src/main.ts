@@ -36,6 +36,19 @@ let nextSubmitAt = 0;
 let lastSweepAt = Date.now();
 
 let ingesting = false;
+
+/**
+ * Tailored resumes (Resumes page) are checked every few seconds instead of once per sweep, so a
+ * build starts right away and doesn't wait behind ingest, packets or the Sheets sync.
+ */
+let building = false;
+export async function buildResumesNow() {
+  if (building) return 0;
+  building = true;
+  try { const n = await runPendingBuilds(); if (n) log('tailored resumes', n); return n; }
+  catch (e: any) { log('tailored resumes failed', e?.message); return 0; }
+  finally { building = false; }
+}
 /** Scan all sources. Unforced runs skip if a scan finished in the last 10 minutes
  *  (e.g. leftover queued jobs from an earlier worker start). */
 export async function runIngest(force = false) {
@@ -107,9 +120,10 @@ export async function sweep() {
   }
   // 1d) Profile imports, contact searches and outreach drafts (drafts only: nothing is ever sent)
   for (const [name, step] of [['imports', runPendingImports], ['contact searches', runPendingSearches], ['drafts', () => runPendingDrafts()],
-      ['resume templates', runPendingTemplates], ['tailored resumes', () => runPendingBuilds()]] as const) {
+      ['resume templates', runPendingTemplates]] as const) {
     try { const n = await step(); if (n) log(name, n); } catch (e: any) { log(`${name} failed`, e?.message); }
   }
+  await buildResumesNow();
   // 2) approved → submit, respecting the random 30–120 s gap
   if (Date.now() < nextSubmitAt) return;
   const { rows: [next] } = await db().query(`select id from applications where status = 'approved' and not packet_only order by approved_at limit 1`);
@@ -141,8 +155,9 @@ async function main() {
   await boss.work('sweep', async () => { await sweep(); });
   await boss.work('ghosting', async () => { await ghosting(); });
   await boss.send('ingest', {}); // run once at boot
+  const builds = setInterval(() => { void buildResumesNow(); }, 3000);
   log('worker started');
-  const stop = async () => { log('stopping'); await boss.stop(); await browser?.close(); process.exit(0); };
+  const stop = async () => { log('stopping'); clearInterval(builds); await boss.stop(); await browser?.close(); process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
 

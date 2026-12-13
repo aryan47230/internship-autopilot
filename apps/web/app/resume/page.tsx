@@ -57,7 +57,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
 
   return (
     <div className="space-y-8">
-      {pending && <meta httpEquiv="refresh" content="8" />}
+      {pending && <meta httpEquiv="refresh" content="4" />}
       <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app picks the one that matches best and makes a copy.
         An AI then rewrites your bullets for the role: for free with a local Ollama model, Groq or Gemini, through Claude chat (copy a prompt, paste the answer back),
         or with the Claude API. It may use only facts from your own resumes, profile and master resume bank. The app checks that, fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.

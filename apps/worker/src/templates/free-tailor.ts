@@ -7,9 +7,9 @@
  *  2. Retrieval: each entry is matched to its role or project in your master resume bank, and only
  *     that entry's evidence goes to the model: the template's bullets plus the bank claims that best
  *     match the posting (numbered E1.1, E1.2, ...).
- *  3. Call 1 (JSON schema): the posting's ATS keywords, Required and Preferred, in its exact words.
- *     Terms that aren't in the posting are dropped.
- *  4. Call 2 (JSON schema): 2-4 bullets per entry. Each bullet cites the evidence ids it rewrites.
+ *  3. One call (JSON schema) returns the posting's ATS keywords, Required and Preferred, in its exact
+ *     words (terms that aren't in the posting are dropped), and
+ *  4. 2-4 bullets per entry. Each bullet cites the evidence ids it rewrites.
  *     The rules come from the tailored-resume skill: never invent, XYZ bullets, posting's wording,
  *     universal metrics only, about half the bullets with a number, strong verbs.
  *  5. Every bullet is checked: it must cite this entry's evidence, use only numbers and technical
@@ -292,14 +292,25 @@ WHAT TO RETURN:
 - For every entry, in the given order: 2 to 4 bullets, most relevant to the posting first. Choose the evidence that best proves fit for this role; you may merge two evidence lines about the same work.
 - "questions": up to 4 implied skills worth asking the student about, each tied to the posting.`;
 
+/** One call for both: the ATS keywords and the bullets (saves a round trip). */
+export const TAILOR_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['required', 'preferred', 'entries', 'questions'],
+  properties: { ...KEYWORDS_SCHEMA.properties, ...BULLETS_SCHEMA.properties },
+};
+export const TAILOR_SYSTEM = `${BULLETS_SYSTEM}
+
+ATS KEYWORDS ("required" and "preferred"), listed before you write the bullets:
+${KEYWORDS_SYSTEM.split('\n').slice(1).join('\n')}`;
+
 export interface BulletOut { sources: string[]; text: string }
 interface BulletsAnswer { entries: { entry: string; bullets: BulletOut[] }[]; questions: { skill: string; evidence: string }[] }
 
-function bulletsPrompt(job: TailorJob, kw: Keywords, entries: Entry[], problems?: Map<string, string[]>): string {
+function bulletsPrompt(job: TailorJob, kw: Keywords | null, entries: Entry[], problems?: Map<string, string[]>): string {
   const jd = jobText(job.jd_text ?? '').slice(0, 9000) || '(no description: use the title)';
   const parts = [
     `POSTING\nCompany: ${job.company}\nRole: ${job.role}\n\n${jd}`,
-    `ATS KEYWORDS (use them word for word where the evidence supports them)\nRequired: ${kw.required.join('; ') || '(none found)'}\nPreferred: ${kw.preferred.join('; ') || '(none found)'}`,
+    kw ? `ATS KEYWORDS (use them word for word where the evidence supports them)\nRequired: ${kw.required.join('; ') || '(none found)'}\nPreferred: ${kw.preferred.join('; ') || '(none found)'}`
+      : 'First list the ATS keywords in "required" and "preferred", then write the bullets using those exact words where the evidence supports them.',
     `ENTRIES (${entries.length}; return one item per entry, same keys, same order)`,
     ...entries.map((e) => [
       `### ${e.key}: ${e.label || '(untitled entry)'}`,
@@ -407,20 +418,14 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
     ...(p ? [...(p.skills?.languages ?? []), ...(p.skills?.frameworks ?? []), ...(p.skills?.tools ?? []), ...(p.skills?.groups ?? []).flatMap((g) => g.items)] : []),
   ].map((v) => String(v).trim()).filter((v) => v.length > 1 && v.length < 30));
 
-  // 1. Keywords
-  let kw: Keywords;
-  try {
-    kw = cleanKeywords(await opts.json({ system: KEYWORDS_SYSTEM, user: `POSTING\nCompany: ${job.company}\nRole: ${job.role}\n\n${jd.slice(0, 12000)}`, schema: KEYWORDS_SCHEMA, name: 'ats_keywords' }), jd);
-    if (!kw.required.length) kw = fallbackKeywords(jd, [...vocab]);
-  } catch (e) {
-    if (/not reachable|no model|API key|rejected/i.test(String((e as Error)?.message))) throw e;
-    kw = fallbackKeywords(jd, [...vocab]);
-  }
+  // 1. One call: the ATS keywords and the bullets.
+  const first = await opts.json({ system: TAILOR_SYSTEM, user: bulletsPrompt(job, null, entries), schema: TAILOR_SCHEMA, name: 'tailored_resume' }) as BulletsAnswer & Partial<Keywords>;
+  let kw = cleanKeywords(first, jd);
+  if (!kw.required.length) kw = fallbackKeywords(jd, [...vocab]);
 
-  // 2. Bullets, one retry for the entries with rejected bullets
+  // 2. One retry, only for the entries with rejected bullets.
   const ask = async (only: Entry[], problems?: Map<string, string[]>) =>
     await opts.json({ system: BULLETS_SYSTEM, user: bulletsPrompt(job, kw, only, problems), schema: BULLETS_SCHEMA, name: 'tailored_bullets' }) as BulletsAnswer;
-  const first = await ask(entries);
   let { ok, problems } = validate(first, entries, jd, vocab);
   const questions = [...(first?.questions ?? [])];
   if (problems.size) {
