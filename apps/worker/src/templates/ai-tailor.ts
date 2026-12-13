@@ -17,6 +17,7 @@ import type { Profile } from '@autopilot/core';
 import { score, termsOf } from '../packet/onepage.ts';
 import type { Files } from './project.ts';
 import { skillsProblems } from './resume-bank.ts';
+import { withSkill } from './resume-skill.ts';
 import { bodyStart, plainText } from './tailor.ts';
 import type { TailorJob } from './tailor.ts';
 
@@ -191,13 +192,16 @@ export function applyAiBody(template: Files, main: string, prompt: ResumePrompt,
  */
 export async function aiTailor(template: Files, main: string, job: TailorJob, opts: {
   model: ResumeModel; otherResumes?: { name: string; text: string }[]; profile?: Profile | null; bank?: string;
+  /** Writing rules from your tailored-resume skill (resume-skill.ts). */
+  skill?: string;
 }): Promise<AiTailored> {
   const prompt = resumePrompt(template, main, job, opts);
-  let out = await opts.model(RESUME_SYSTEM, prompt.user);
+  const system = withSkill(RESUME_SYSTEM, opts.skill);
+  let out = await opts.model(system, prompt.user);
   // Skills problems only ask for one more try; the number and LaTeX checks are the hard gate.
   const problems = [...checkBody(out.body, prompt.facts), ...skillsProblems(out.body)];
   if (problems.length) {
-    out = await opts.model(RESUME_SYSTEM, `${prompt.user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
+    out = await opts.model(system, `${prompt.user}\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS: ${problems.join('; ')}. `
       + 'Fix them: use only facts and numbers from the fact bank, list only technologies used in your bullets under Skills, and return only a balanced document body.');
   }
   return applyAiBody(template, main, prompt, out);
@@ -223,8 +227,8 @@ const CHAT_FORMAT = `HOW TO ANSWER (this is pasted back into an app that checks 
 Nothing else: no full document, no explanations before the code block.`;
 
 /** The whole text to paste into a Claude chat. */
-export function chatPrompt(p: ResumePrompt): string {
-  return `${RESUME_SYSTEM}\n\n${CHAT_FORMAT}\n\n==========\n\n${p.user}\n\n==========\n\n${CHAT_FORMAT}\n`;
+export function chatPrompt(p: ResumePrompt, skill?: string): string {
+  return `${withSkill(RESUME_SYSTEM, skill)}\n\n${CHAT_FORMAT}\n\n==========\n\n${p.user}\n\n==========\n\n${CHAT_FORMAT}\n`;
 }
 
 /**
