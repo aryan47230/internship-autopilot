@@ -24,7 +24,8 @@ import { tex as escapeTex } from '../packet/onepage.ts';
 import { checkBody, flattenMain, numbersIn, profileFacts, splitDocument, type AiTailored } from './ai-tailor.ts';
 import type { JsonModel } from './llm.ts';
 import type { Files } from './project.ts';
-import { jobText, type BankClaim, type BankEntry, type ResumeBank } from './resume-bank.ts';
+import { jobText, skillsProblems, type BankClaim, type BankEntry, type ResumeBank } from './resume-bank.ts';
+import { withSkill } from './resume-skill.ts';
 import { findBullets, plainText, type Bullet, type Group, type TailorJob } from './tailor.ts';
 
 // ------------------------------------------------------------------------------------------------
@@ -81,13 +82,31 @@ const has = (hay: string, needle: string) => {
 // ------------------------------------------------------------------------------------------------
 // Entries and evidence
 
-export interface Evidence { id: string; text: string; from: 'resume' | 'bank'; bullet?: Bullet }
-export interface Entry { key: string; label: string; group: Group; evidence: Evidence[]; notes: string[]; bank: BankEntry | null }
+export interface Evidence { id: string; text: string; from: 'resume' | 'bank'; bullet?: Bullet; claim?: BankClaim }
+export interface Entry {
+  key: string; label: string;
+  /** The entry's own name from its heading macro ("SLC-3.2: Multicycle FPGA Processor"). */
+  name: string;
+  group: Group; evidence: Evidence[]; notes: string[]; bank: BankEntry | null;
+  /** How many bullets to ask for (the page fitter trims the least relevant ones). */
+  target: number;
+}
 
 type BankEntryX = BankEntry & { header_variants?: string[]; top_tools?: string[] };
 type BankClaimX = BankClaim & { metrics?: string[] };
 
 const cleanClaim = (c: BankClaim) => (c.most_detailed || c.best).replace(/\s*\bresumeItems?\b.*$/, '').replace(/\s+/g, ' ').trim();
+
+/** First argument of the last heading macro before a list (\resumeSubheading{Company}..., \resumeProjectHeading{Name}...). */
+function headingName(src: string, from: number, to: number): string {
+  const seg = src.slice(from, to);
+  const all = [...seg.matchAll(/\\[a-zA-Z]*(?:[Hh]eading|[Ee]ntry)\*?\s*\{/g)];
+  const m = all[all.length - 1];
+  if (!m) return '';
+  let d = 0, k = m.index! + m[0].length - 1;
+  for (; k < seg.length; k++) { if (seg[k] === '\\') { k++; continue; } if (seg[k] === '{') d++; else if (seg[k] === '}' && --d === 0) break; }
+  return plainText(seg.slice(m.index! + m[0].length, k)).replace(/\s*\|\s*$/, '').trim();
+}
 
 /** Heading text just above a bullet list ("Software Intern May 2025 - Aug 2025 Acme Corp Chicago, IL"). */
 function headingOf(src: string, from: number, to: number): string {
@@ -120,7 +139,7 @@ export function matchBankEntry(label: string, bank: ResumeBank | null): BankEntr
     for (const w of lw) if (s.has(w)) sc += Math.log(1 + entries.length / df.get(w)!);
     if (sc > bestS) { bestS = sc; best = entries[i]; }
   });
-  return bestS >= 1 ? best : null;
+  return bestS >= Math.min(1, Math.log(1 + entries.length)) ? best : null;
 }
 
 /** Bank claims of one entry, most relevant to the posting first. */
@@ -147,23 +166,46 @@ const jaccard = (a: string, b: string) => {
 export function buildEntries(flat: string, job: TailorJob, bank: ResumeBank | null, perEntry = 8): Entry[] {
   const groups = findBullets(flat).filter((g) => g.bullets[0].tailorable);
   let prevEnd = 0;
-  return groups.map((g, i) => {
+  const base = groups.map((g, i) => {
     const label = headingOf(flat, prevEnd, g.bullets[0].start);
+    const name = headingName(flat, prevEnd, g.bullets[0].start) || label.slice(0, 60);
     prevEnd = g.bullets[g.bullets.length - 1].end;
+    return { g, i, label, name, be: matchBankEntry(`${name} ${label}`, bank) };
+  });
+  // Two template entries can match one bank entry (two ECE 385 labs). Each bank claim then goes only to
+  // the entry it is most about, so the same claim never turns into a bullet on both.
+  const owner = new Map<BankClaim, number>();
+  for (const x of base) {
+    if (!x.be || owner.size && [...owner.keys()].some((c) => x.be!.claims.includes(c))) continue;
+    const sharing = base.filter((y) => y.be === x.be);
+    for (const c of x.be.claims) {
+      const t = cleanClaim(c);
+      let best = sharing[0], bestS = -1;
+      for (const y of sharing) {
+        const sc = jaccard(t, `${y.name} ${y.label} ${y.g.bullets.map((b) => b.plain).join(' ')}`);
+        if (sc > bestS) { bestS = sc; best = y; }
+      }
+      owner.set(c, best.i);
+    }
+  }
+  return base.map(({ g, i, label, name, be }) => {
     const key = `E${i + 1}`;
     const evidence: Evidence[] = g.bullets.map((b, j) => ({ id: `${key}.${j + 1}`, text: b.plain, from: 'resume', bullet: b }));
-    const be = matchBankEntry(label, bank);
     if (be) {
       for (const c of rankClaims(be, job)) {
         if (evidence.length >= g.bullets.length + perEntry) break;
+        if (owner.has(c) && owner.get(c) !== i) continue;
         const text = cleanClaim(c).replace(/[,;:]$/, '');
         // Cut-off wording from old PDFs ("... debugging SPI, I2C, and") and near-duplicates add nothing.
         if (/\b(and|or|the|of|to|with|for|in|a|an)$/i.test(text)) continue;
         if (evidence.some((x) => jaccard(x.text, text) > 0.45)) continue;
-        evidence.push({ id: `${key}.${evidence.length + 1}`, text, from: 'bank' });
+        evidence.push({ id: `${key}.${evidence.length + 1}`, text, from: 'bank', claim: c });
       }
     }
-    return { key, label, group: g, evidence, notes: (be?.notes ?? []).slice(0, 6), bank: be };
+    // Ask for up to 4 bullets when the evidence allows: the page fitter trims the least relevant ones,
+    // so the page ends up full instead of a third empty.
+    const target = Math.min(4, Math.max(g.bullets.length, Math.min(evidence.length, 4), 2));
+    return { key, label, name, group: g, evidence, notes: (be?.notes ?? []).slice(0, 6), bank: be, target };
   });
 }
 
@@ -289,7 +331,8 @@ HOW TO WRITE EACH BULLET:
 - Plain text only: no LaTeX, no markdown, no bullet symbols.
 
 WHAT TO RETURN:
-- For every entry, in the given order: 2 to 4 bullets, most relevant to the posting first. Choose the evidence that best proves fit for this role; you may merge two evidence lines about the same work.
+- For every entry, in the given order: the number of bullets its heading asks for ("write N bullets"), most relevant to the posting first. Write fewer only when the evidence runs out; never pad.
+- Never repeat a bullet, or the same accomplishment, in two entries. Choose the evidence that best proves fit for this role; you may merge two evidence lines about the same work.
 - "questions": up to 4 implied skills worth asking the student about, each tied to the posting.`;
 
 /** One call for both: the ATS keywords and the bullets (saves a round trip). */
@@ -313,7 +356,7 @@ function bulletsPrompt(job: TailorJob, kw: Keywords | null, entries: Entry[], pr
       : 'First list the ATS keywords in "required" and "preferred", then write the bullets using those exact words where the evidence supports them.',
     `ENTRIES (${entries.length}; return one item per entry, same keys, same order)`,
     ...entries.map((e) => [
-      `### ${e.key}: ${e.label || '(untitled entry)'}`,
+      `### ${e.key}: ${e.label || '(untitled entry)'} (write ${e.target} bullets)`,
       ...e.notes.map((n) => `Note: ${n}`),
       'Evidence:',
       ...e.evidence.map((x) => `[${x.id}] ${x.text}`),
@@ -360,12 +403,13 @@ export function checkBullet(b: BulletOut, entry: Entry, jd: string, vocab: Set<s
 const leadVerb = (s: string) => tokens(s)[0] ?? '';
 
 /** Valid bullets per entry plus the problems of the rejected ones. */
-function validate(ans: BulletsAnswer | null, entries: Entry[], jd: string, vocab: Set<string>) {
+function validate(ans: BulletsAnswer | null, entries: Entry[], jd: string, vocab: Set<string>, taken: string[] = []) {
   const ok = new Map<string, BulletOut[]>();
   const problems = new Map<string, string[]>();
+  const used = [...taken];
   for (const e of entries) {
     const got = ans?.entries?.find((x) => String(x?.entry ?? '').trim().toUpperCase() === e.key) ?? null;
-    const list = Array.isArray(got?.bullets) ? got!.bullets.slice(0, 5) : [];
+    const list = Array.isArray(got?.bullets) ? got!.bullets.slice(0, Math.max(e.target, 2) + 1) : [];
     const keep: BulletOut[] = [];
     const bad: string[] = [];
     if (!got) bad.push('this entry was missing from your answer');
@@ -375,8 +419,9 @@ function validate(ans: BulletsAnswer | null, entries: Entry[], jd: string, vocab
       const why = checkBullet(out, e, jd, vocab);
       if (!why.length && keep.some((k) => norm(k.text) === norm(text))) why.push('duplicate bullet');
       if (!why.length && keep.some((k) => leadVerb(k.text) === leadVerb(text))) why.push(`repeats the lead verb "${leadVerb(text)}"`);
+      if (!why.length && used.some((u) => jaccard(u, text) > 0.55)) why.push('repeats a bullet from another entry');
       if (why.length) bad.push(`"${text.slice(0, 90)}${text.length > 90 ? '...' : ''}": ${why.join('; ')}`);
-      else keep.push(out);
+      else { keep.push(out); used.push(text); }
     }
     if (keep.length < 2 && list.length >= 2 && !bad.length) bad.push('needs at least 2 bullets');
     ok.set(e.key, keep);
@@ -388,7 +433,12 @@ function validate(ans: BulletsAnswer | null, entries: Entry[], jd: string, vocab
 // ------------------------------------------------------------------------------------------------
 // Putting it together
 
-export interface FreeTailored extends AiTailored { score?: { before: AtsScore; after: AtsScore }; keywords: Keywords; fallbacks: number }
+/** A checked rewrite to add to the master resume bank: as a new wording of the claim (or template bullet) it came from. */
+export interface BankUpdate { entryId: string; claimBest?: string; original?: string; text: string }
+
+export interface FreeTailored extends AiTailored {
+  score?: { before: AtsScore; after: AtsScore }; keywords: Keywords; fallbacks: number; bankUpdates: BankUpdate[];
+}
 
 /** Bullet LaTeX in the group's own style: `\item text` or `\resumeItem{text}`. */
 function renderBullet(src: string, g: Group, b: BulletOut, e: Entry): string {
@@ -405,6 +455,8 @@ function renderBullet(src: string, g: Group, b: BulletOut, e: Entry): string {
  */
 export async function freeTailor(template: Files, main: string, job: TailorJob, opts: {
   json: JsonModel; bank?: ResumeBank | null; profile?: Profile | null; otherResumes?: { name: string; text: string }[];
+  /** Writing rules from your tailored-resume skill (resume-skill.ts). */
+  skill?: string;
 }): Promise<FreeTailored> {
   const flat = flattenMain(template, main);
   const { preamble, body, tail } = splitDocument(flat);
@@ -419,20 +471,21 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
   ].map((v) => String(v).trim()).filter((v) => v.length > 1 && v.length < 30));
 
   // 1. One call: the ATS keywords and the bullets.
-  const first = await opts.json({ system: TAILOR_SYSTEM, user: bulletsPrompt(job, null, entries), schema: TAILOR_SCHEMA, name: 'tailored_resume' }) as BulletsAnswer & Partial<Keywords>;
+  const first = await opts.json({ system: withSkill(TAILOR_SYSTEM, opts.skill), user: bulletsPrompt(job, null, entries), schema: TAILOR_SCHEMA, name: 'tailored_resume' }) as BulletsAnswer & Partial<Keywords>;
   let kw = cleanKeywords(first, jd);
   if (!kw.required.length) kw = fallbackKeywords(jd, [...vocab]);
 
   // 2. One retry, only for the entries with rejected bullets.
   const ask = async (only: Entry[], problems?: Map<string, string[]>) =>
-    await opts.json({ system: BULLETS_SYSTEM, user: bulletsPrompt(job, kw, only, problems), schema: BULLETS_SCHEMA, name: 'tailored_bullets' }) as BulletsAnswer;
+    await opts.json({ system: withSkill(BULLETS_SYSTEM, opts.skill), user: bulletsPrompt(job, kw, only, problems), schema: BULLETS_SCHEMA, name: 'tailored_bullets' }) as BulletsAnswer;
   let { ok, problems } = validate(first, entries, jd, vocab);
   const questions = [...(first?.questions ?? [])];
   if (problems.size) {
     const redo = entries.filter((e) => problems.has(e.key));
     try {
       const second = await ask(redo, problems);
-      const v = validate(second, redo, jd, vocab);
+      const taken = entries.filter((e) => !problems.has(e.key)).flatMap((e) => (ok.get(e.key) ?? []).map((b) => b.text));
+      const v = validate(second, redo, jd, vocab, taken);
       for (const e of redo) {
         const now = v.ok.get(e.key) ?? [];
         if (now.length >= (ok.get(e.key)?.length ?? 0)) ok.set(e.key, now);
@@ -447,9 +500,21 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
   let fallbacks = 0;
   let out = '', at = 0;
   const changes: string[] = [];
+  const bankUpdates: BankUpdate[] = [];
   for (const e of entries) {
     const list = [...(ok.get(e.key) ?? [])];
-    const want = Math.min(2, e.group.bullets.length);
+    if (e.bank) {
+      for (const b of list) {
+        const cited = b.sources.map((id) => e.evidence.find((x) => x.id === id)).filter((x): x is Evidence => !!x);
+        if (cited.some((x) => norm(x.text) === norm(b.text))) continue;
+        const claim = cited.find((x) => x.from === 'bank')?.claim;
+        const tpl = cited.find((x) => x.from === 'resume');
+        if (claim) bankUpdates.push({ entryId: e.bank.id, claimBest: claim.best, text: b.text });
+        else if (tpl) bankUpdates.push({ entryId: e.bank.id, original: tpl.text, text: b.text });
+      }
+    }
+    // Never fewer bullets than the template had (your own wording fills in), at least 2.
+    const want = Math.max(2, e.group.bullets.length);
     for (const x of e.evidence) {
       if (list.length >= want) break;
       if (list.some((b) => b.sources.includes(x.id))) continue;
@@ -459,7 +524,7 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
     out += flat.slice(at, firstB.start) + list.map((b) => renderBullet(flat, g, b, e)).join(g.sep);
     at = lastB.end;
     const fromBank = list.filter((b) => b.sources.some((id) => e.evidence.find((x) => x.id === id)?.from === 'bank')).length;
-    const name = (e.bank?.name ?? e.label).split(/\s+[—|–-]\s+/)[0].slice(0, 60);
+    const name = (e.name || e.label).slice(0, 60);
     changes.push(`${name}: ${list.length} bullet${list.length === 1 ? '' : 's'}${fromBank ? `, ${fromBank} using your master resume bank` : ''}`
       + `${problems.has(e.key) ? ' (some model bullets failed the evidence check and were left out)' : ''}`);
   }
@@ -483,6 +548,9 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
     const skillsOnly = after.rows.filter((r) => r.status === 'skills').map((r) => r.term);
     if (skillsOnly.length) report.push(`Listed in Skills but not shown in any bullet: ${skillsOnly.slice(0, 8).join(', ')}`);
   }
+  // The skill's hard rule: Skills lists technologies only. The free models don't edit Skills, so say what to fix.
+  const concepts = skillsProblems(newBody).find((x) => /only technologies/.test(x));
+  if (concepts) report.push(`${concepts.replace('Skills must list only technologies, not concepts or activities', 'Your Skills section lists concepts, not technologies (fix in Overleaf)')}`);
   const resumeAll = `${b1.rest} ${b1.skills}`;
   for (const q of questions.filter((q) => q?.skill && !has(resumeAll, String(q.skill))).slice(0, 4)) {
     report.push(`To confirm: did you use ${String(q.skill).trim()}?${q.evidence ? ` (implied by: ${String(q.evidence).trim().slice(0, 120)})` : ''}`);
@@ -491,5 +559,5 @@ export async function freeTailor(template: Files, main: string, job: TailorJob, 
 
   const files: Files = new Map(template);
   files.set(main, Buffer.from(`${preamble}\n${newBody.trim()}\n${tail}`, 'utf8'));
-  return { files, main, changes: [...report, ...changes].slice(0, 16), score: { before, after }, keywords: kw, fallbacks };
+  return { files, main, changes: [...report, ...changes].slice(0, 16), score: { before, after }, keywords: kw, fallbacks, bankUpdates };
 }

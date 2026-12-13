@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,7 +11,8 @@ import {
 import { aiConfig, jsonModelFor, ollamaJson, openAiCompatJson, parseJsonReply, type JsonModel } from '../apps/worker/src/templates/llm.ts';
 import { flattenMain } from '../apps/worker/src/templates/ai-tailor.ts';
 import { tailorForJob, tailorNote, type ReadyTemplate } from '../apps/worker/src/templates/run.ts';
-import type { ResumeBank } from '../apps/worker/src/templates/resume-bank.ts';
+import { addToBank, type ResumeBank } from '../apps/worker/src/templates/resume-bank.ts';
+import { skillRules, withSkill } from '../apps/worker/src/templates/resume-skill.ts';
 import type { Files } from '../apps/worker/src/templates/project.ts';
 
 const fx = (f: string) => readFileSync(new URL(`./fixtures/overleaf-resume/${f}`, import.meta.url));
@@ -228,7 +231,7 @@ describe('free model tailoring', () => {
     expect(r.changes[0]).toMatch(/^ATS keyword match \d+% → \d+% \(Required \d\/4 met\)$/);
     expect(r.changes.join('\n')).toContain('To confirm: did you use UVM?');
     expect(r.changes.join('\n')).not.toContain('did you use Python');
-    expect(r.changes.join('\n')).toMatch(/Systems Lab: 2 bullets/);
+    expect(r.changes.join('\n')).toMatch(/Undergraduate Research Assistant: 3 bullets/);
   });
 
   it('tailorForJob uses the free model and falls back with a clear warning', async () => {
@@ -246,10 +249,96 @@ describe('free model tailoring', () => {
 
 describe('lab equipment claims', () => {
   it('needs the cited evidence to name the equipment', () => {
-    const e: Entry = { key: 'E1', label: 'ECE 110', group: { bullets: [], sep: '\n' }, notes: [], bank: null,
+    const e: Entry = { key: 'E1', label: 'ECE 110', name: 'ECE 110', target: 2, group: { bullets: [], sep: '\n' }, notes: [], bank: null,
       evidence: [{ id: 'E1.1', from: 'bank', text: 'Measured RC circuits with oscilloscopes, DMMs and waveform generators' }] };
     expect(checkBullet({ sources: ['E1.1'], text: 'Characterized RC circuits with an oscilloscope, DMM and waveform generator' }, e, '', new Set())).toEqual([]);
     expect(checkBullet({ sources: ['E1.1'], text: 'Characterized RC circuits with an oscilloscope after soldering the boards' }, e, '', new Set()).join())
       .toMatch(/lab equipment or skills not in the cited evidence: soldering/);
+  });
+});
+
+describe('formatting and the resume bank', () => {
+  const twoLabs = String.raw`\documentclass{article}\begin{document}
+\section{Projects}
+\resumeProjectHeading{\showcase SLC-3.2: Multicycle FPGA Processor}{https://x/slc3.html}{SystemVerilog}{Oct 2026}
+\begin{itemize}
+  \item Implemented a 16-bit LC-3 datapath with an ALU and a control FSM
+\end{itemize}
+\resumeProjectHeading{AXI HDMI Text Display Controller}{https://x/ece385.html}{SystemVerilog}{Nov 2026}
+\begin{itemize}
+  \item Built an HDMI pixel datapath with font ROM glyphs
+\end{itemize}
+\end{document}`;
+  const labsBank: ResumeBank = { entries: [{ id: 'ece385_labs', name: 'ECE 385 Digital Systems Lab', claims: [
+    { best: 'Traced seven LC-3 programs in simulation to validate the multicycle datapath at 106 MHz', n_resumes: 2 },
+    { best: 'Integrated an AXI4-Lite peripheral with MicroBlaze to drive an 80-by-30 HDMI text display', n_resumes: 2 },
+  ] }] };
+  const labsJob = { company: 'X', role: 'FPGA Intern', jd_text: 'FPGA, SystemVerilog, HDMI, AXI4-Lite, LC-3, datapath, simulation' };
+
+  it('names entries by their own heading and gives a shared bank claim to one entry only', () => {
+    const labsBank2: ResumeBank = { entries: [{ ...labsBank.entries[0], name: 'ECE 385 Digital Systems Lab: SLC-3 LC-3 FPGA HDMI AXI' }] };
+    const [a, b] = buildEntries(twoLabs, labsJob, labsBank2);
+    expect(a.name).toBe('SLC-3.2: Multicycle FPGA Processor');
+    expect(b.name).toBe('AXI HDMI Text Display Controller');
+    expect(a.bank?.id).toBe('ece385_labs');
+    expect(b.bank?.id).toBe('ece385_labs');
+    expect(a.evidence.map((x) => x.text).join()).toContain('LC-3 programs');
+    expect(a.evidence.map((x) => x.text).join()).not.toContain('AXI4-Lite');
+    expect(b.evidence.map((x) => x.text).join()).toContain('AXI4-Lite');
+    expect(b.evidence.map((x) => x.text).join()).not.toContain('LC-3 programs');
+    expect(a.target).toBe(2);
+  });
+
+  it('rejects the same bullet in two entries', async () => {
+    const bank2: ResumeBank = { entries: [] };
+    const text = 'Implemented a 16-bit LC-3 datapath with an ALU and a control FSM on the FPGA';
+    const calls: string[] = [];
+    const model: JsonModel = async ({ name, user }) => {
+      calls.push(user);
+      return { required: [], preferred: [], questions: [], entries: [
+        { entry: 'E1', bullets: [{ sources: ['E1.1'], text }] },
+        { entry: 'E2', bullets: [{ sources: ['E2.1'], text: 'Built an HDMI pixel datapath with font ROM glyphs for the display' }, { sources: ['E2.1'], text }] },
+      ] };
+    };
+    await freeTailor(new Map([['main.tex', Buffer.from(twoLabs)]]), 'main.tex', labsJob, { json: model, bank: bank2 });
+    expect(calls[1]).toMatch(/repeats a bullet from another entry|technical terms|isn't this entry's/);
+  });
+
+  it('asks for up to 4 bullets when the evidence allows, so the page fills', () => {
+    const entries = buildEntries(flattenMain(project(), 'main.tex'), job, bank);
+    expect(entries[0].target).toBe(4);
+    expect(entries[1].target).toBe(2);
+  });
+
+  it('takes only the writing rules from the tailored-resume skill', () => {
+    const md = `---\nname: tailored-resume\n---\n# Tailored resume\nIntro.\n## Golden rules\n- **Never invent.**\n## Aryan's standing facts (verify if stale)\n- Title is Software Quality Intern.\n## Workflow\n### 1. Gather inputs\nStage the JSON.\n### 5. Write the content\nXYZ bullets.\n## Template (keep exactly)\n\`\`\`latex\n\\documentclass{article}\n\`\`\`\n`;
+    const r = skillRules(md);
+    expect(r).toContain('GOLDEN RULES');
+    expect(r).toContain('Software Quality Intern');
+    expect(r).toContain('XYZ bullets');
+    expect(r).not.toMatch(/Gather inputs|documentclass|Template/);
+    expect(withSkill('SYS', r)).toMatch(/^SYS\n\nTHE STUDENT'S OWN RESUME RULES/);
+    expect(withSkill('SYS', '')).toBe('SYS');
+  });
+
+  it('adds checked rewrites to the bank as new wordings, with a daily backup', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bank-w-'));
+    const path = join(dir, 'master_resume_bank.json');
+    writeFileSync(path, JSON.stringify({ owner: 'A', entries: [{ id: 'acme', name: 'Acme', claims: [{ best: 'Designed React dashboards used by 40 support agents', variants: [] }] }] }));
+    const n = addToBank([
+      { entryId: 'acme', claimBest: 'Designed React dashboards used by 40 support agents', text: 'Built React dashboards that 40 support agents use to triage tickets' },
+      { entryId: 'acme', claimBest: 'Designed React dashboards used by 40 support agents', text: 'Designed React dashboards used by 40 support agents' },
+      { entryId: 'acme', original: 'Reduced Postgres query latency by 35% with covering indexes', text: 'Cut Postgres query latency by 35% by adding covering indexes' },
+      { entryId: 'nope', claimBest: 'x', text: 'y' },
+    ], 'Internship Autopilot: X', path, new Date('2026-12-13T12:00:00Z'));
+    expect(n).toBe(2);
+    const b = JSON.parse(readFileSync(path, 'utf8'));
+    expect(b.owner).toBe('A');
+    expect(b.entries[0].claims[0].best).toBe('Designed React dashboards used by 40 support agents');
+    expect(b.entries[0].claims[0].variants).toEqual(['Built React dashboards that 40 support agents use to triage tickets']);
+    expect(b.entries[0].claims[1]).toMatchObject({ best: 'Reduced Postgres query latency by 35% with covering indexes', variants: ['Cut Postgres query latency by 35% by adding covering indexes'] });
+    expect(readdirSync(dir)).toContain('master_resume_bank.backup-2026-12-13.json');
+    process.env.RESUME_BANK_WRITE = 'off';
+    expect(addToBank([{ entryId: 'acme', claimBest: 'Designed React dashboards used by 40 support agents', text: 'Another wording of the dashboards' }], 's', path)).toBe(0);
   });
 });

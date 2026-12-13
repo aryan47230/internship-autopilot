@@ -18,7 +18,8 @@ import {
 } from './ai-tailor.ts';
 import { freeTailor } from './free-tailor.ts';
 import { aiConfig, FREE_PROVIDERS, jsonModelFor, providerName, providerProblem, type AiConfig, type JsonModel } from './llm.ts';
-import { bankFactsFor, loadResumeBank } from './resume-bank.ts';
+import { addToBank, bankFactsFor, loadResumeBank } from './resume-bank.ts';
+import { loadResumeSkill } from './resume-skill.ts';
 import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -147,9 +148,16 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
     try {
       const t0 = Date.now();
       const ai = await freeTailor(chosen.files, chosen.main_file, job,
-        { json, bank: loadResumeBank(), profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
+        { json, bank: loadResumeBank(), skill: loadResumeSkill(), profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
       const t1 = Date.now();
       const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
+      // The checked rewrites go back into the master resume bank as new wordings of their claims.
+      if (opts.json === undefined) {
+        try {
+          const n = addToBank(ai.bankUpdates, `Internship Autopilot: ${job.company} - ${job.role} (${new Date().toISOString().slice(0, 10)})`);
+          if (n) ai.changes.push(`Added ${n} new bullet wording${n === 1 ? '' : 's'} to your master resume bank`);
+        } catch (e: any) { log('resume bank update failed', e?.message); }
+      }
       log(`resume: ${free} ${((t1 - t0) / 1000).toFixed(1)} s, fit and compile ${((Date.now() - t1) / 1000).toFixed(1)} s (${t.compiles} compile${t.compiles === 1 ? '' : 's'})`);
       return { ...t, ai: true, changes: ai.changes, provider: free ?? 'Free model' };
     } catch (e: any) {
@@ -162,7 +170,7 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
   if (model && !json) {
     try {
       const ai = await aiTailor(chosen.files, chosen.main_file, job,
-        { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })), bank: bankFactsFor(job) });
+        { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })), bank: bankFactsFor(job), skill: loadResumeSkill() });
       const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
       return { ...t, ai: true, changes: ai.changes };
     } catch (e: any) {
@@ -249,7 +257,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
         // $0 mode: a prompt you can paste into Claude chat for the smart version.
         if (!t.ai && (cfg ? cfg.provider === 'chat' : resumeAiMode() === 'chat')) {
           const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others, bank: bankFactsFor(b) });
-          promptPath = await putFile(`${base}/claude-prompt.txt`, Buffer.from(chatPrompt(prompt), 'utf8'));
+          promptPath = await putFile(`${base}/claude-prompt.txt`, Buffer.from(chatPrompt(prompt, loadResumeSkill()), 'utf8'));
         }
       }
       await db().query(

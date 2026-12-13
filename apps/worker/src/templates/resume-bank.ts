@@ -8,7 +8,8 @@
  * those claims count as known facts for the "no invented numbers" check, like any other resume.
  * No bank file means no change: the rewrite works from your templates and Profile as before.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { absPath } from '../storage.ts';
 import { plainText, type TailorJob } from './tailor.ts';
 
@@ -151,4 +152,63 @@ export function skillsProblems(body: string): string[] {
   const missing = items.filter((s) => !rest.includes(s.toLowerCase()));
   if (missing.length) problems.push(`Skills items that no bullet mentions (add them to a bullet or drop them): ${missing.slice(0, 8).join(', ')}`);
   return problems;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Writing back: every checked rewrite becomes a new wording ("variant") of the claim it came from.
+
+export interface BankWrite { entryId: string; claimBest?: string; original?: string; text: string }
+
+const normText = (s: string) => s.toLowerCase().replace(/[^a-z0-9%+#]+/g, ' ').trim();
+const wordSet = (s: string) => new Set(normText(s).split(' ').filter((w) => w.length > 2));
+const overlap = (a: string, b: string) => {
+  const A = wordSet(a), B = wordSet(b);
+  let n = 0; for (const x of A) if (B.has(x)) n++;
+  return n / Math.max(1, A.size + B.size - n);
+};
+
+/**
+ * Adds checked rewrites to the bank file, so the bank (and your tailored-resume skill, if it reads the
+ * same file) grows with every resume. A rewrite of a bank claim is added to that claim's variants; a
+ * rewrite of a template bullet that the bank doesn't have yet adds the bullet as a new claim, with
+ * the rewrite as its variant. `best` and `most_detailed` never change, nothing is deleted, and the
+ * file is backed up once a day (master_resume_bank.backup-YYYY-MM-DD.json) before the first write.
+ * Returns how many wordings were added. RESUME_BANK_WRITE=off turns it off.
+ */
+export function addToBank(writes: BankWrite[], source: string, path = resumeBankPath(), now = new Date()): number {
+  if (!writes.length || process.env.RESUME_BANK_WRITE === 'off' || !existsSync(path)) return 0;
+  let bank: any;
+  try { bank = JSON.parse(readFileSync(path, 'utf8')); } catch { return 0; }
+  if (!Array.isArray(bank?.entries)) return 0;
+  const day = now.toISOString().slice(0, 10);
+  let added = 0;
+  for (const w of writes) {
+    const e = bank.entries.find((x: any) => x?.id === w.entryId);
+    if (!e || !Array.isArray(e.claims)) continue;
+    let c = w.claimBest ? e.claims.find((x: any) => x?.best === w.claimBest) : null;
+    if (!c && w.original) {
+      c = e.claims.find((x: any) => [x?.best, x?.most_detailed, ...(x?.variants ?? [])].some((t: any) => t && overlap(String(t), w.original!) > 0.6));
+      if (!c) {
+        c = { best: w.original, most_detailed: null, variants: [], n_resumes: 1, first_seen: day, last_seen: day, metrics: [], tools: [], sources: ['Overleaf template (Internship Autopilot)'] };
+        e.claims.push(c);
+        e.n_claims = e.claims.length;
+      }
+    }
+    if (!c) continue;
+    c.variants = Array.isArray(c.variants) ? c.variants : [];
+    const known = [c.best, c.most_detailed, ...c.variants].filter(Boolean).map((t: string) => normText(t));
+    if (known.includes(normText(w.text)) || c.variants.length >= 20) continue;
+    c.variants.push(w.text);
+    c.sources = [...new Set([...(Array.isArray(c.sources) ? c.sources : []), source])];
+    added++;
+  }
+  if (!added) return 0;
+  bank.autopilot_updated = now.toISOString();
+  const dir = dirname(path);
+  const backup = join(dir, `master_resume_bank.backup-${day}.json`);
+  if (!existsSync(backup)) copyFileSync(path, backup);
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(bank, null, 1));
+  renameSync(tmp, path);
+  return added;
 }
