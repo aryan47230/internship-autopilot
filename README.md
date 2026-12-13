@@ -155,6 +155,9 @@ Either way, the least relevant bullets are left out until the resume fits on one
 
 The best-matching template is also used for every packet's resume. It takes priority over the portfolio compiler and the built-in resume, and if it fails the packet falls back to them with a warning. Bullets are found as `\item ...` in itemize lists and as one-argument bullet macros like `\resumeItem{...}`, including in files pulled in with `\input{...}`. XeLaTeX/LuaLaTeX projects are detected from `fontspec` or a `% !TEX program` line. Compiling uses the same `LATEX_COMPILER` setting as above. With `local`, the app runs `latexmk` when it is installed and otherwise runs the engine twice.
 
+#### Master resume bank (optional)
+Put `master_resume_bank.json` in `storage/resume-bank/` (or point `RESUME_BANK_PATH` at it): one JSON of every role and project from all your past resumes, with each accomplishment merged across versions and its most detailed wording kept. When Claude tailors a resume (API or chat mode), it also gets the bank's claims that match the posting, so it can add technical depth, such as part numbers, tools and metrics, that your newer resumes dropped. Numbers from the bank pass the "no invented numbers" check, and the bank's notes about conflicting numbers go along with them. Claude is also told to put only technologies under Skills, each one used in a bullet; if its first answer lists concepts (test plans, debugging, ...) or unused tools there, it gets one more try. Without the file, nothing changes.
+
 ### Recruiters and hiring managers (Contacts page)
 Press **Find recruiters and hiring managers** on an application, or search any company on **Contacts**. Sources:
 

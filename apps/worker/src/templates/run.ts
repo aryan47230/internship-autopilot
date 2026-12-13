@@ -16,6 +16,7 @@ import {
 import {
   aiTailor, applyAiBody, chatPrompt, flattenMain, parseChatReply, pickTemplate, resumeAiMode, resumeModelFromEnv, resumePrompt, type ResumeModel,
 } from './ai-tailor.ts';
+import { bankFactsFor } from './resume-bank.ts';
 import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -129,7 +130,7 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
   if (model) {
     try {
       const ai = await aiTailor(chosen.files, chosen.main_file, job,
-        { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
+        { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })), bank: bankFactsFor(job) });
       const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
       return { ...t, ai: true, changes: ai.changes };
     } catch (e: any) {
@@ -198,7 +199,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
       let promptPath: string | null = b.prompt_path ?? null;
       if (b.pasted_reply) {
         // You pasted Claude chat's answer: same checks as the API path, no fallback (you see what was wrong).
-        const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others });
+        const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others, bank: bankFactsFor(b) });
         let ai;
         try { ai = applyAiBody(c.chosen.files, c.chosen.main_file, prompt, parseChatReply(b.pasted_reply)); } catch (e: any) {
           throw new Error(`${String(e?.message ?? e).replace(/^Claude's rewrite was not used/, "Claude's reply wasn't used")}. `
@@ -213,7 +214,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
         t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile, model });
         // $0 mode: a prompt you can paste into Claude chat for the smart version.
         if (!t.ai && resumeAiMode() === 'chat') {
-          const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others });
+          const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others, bank: bankFactsFor(b) });
           promptPath = await putFile(`${base}/claude-prompt.txt`, Buffer.from(chatPrompt(prompt), 'utf8'));
         }
       }
