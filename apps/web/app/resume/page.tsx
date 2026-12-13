@@ -10,6 +10,7 @@ import { CompanyAvatar, PageHeader } from '../ui';
 import { dirSize, mb } from '@/lib/storage-size';
 import { CopyPrompt } from './claude-chat';
 import { OpenInOverleaf } from './overleaf';
+import { aiConfig, FREE_PROVIDERS, PROVIDER_LABELS, providerName } from '@autopilot/core/resume-ai';
 
 type SP = Record<string, string | string[] | undefined>;
 const fileUrl = (p: string) => `/api/file?path=${encodeURIComponent(p)}`;
@@ -48,16 +49,19 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
      where b.status = 'failed'
         or (b.status = 'done' and exists (select 1 from resume_builds n where n.job_id = b.job_id and n.status = 'done' and n.created_at > b.created_at))`);
   const buildsSize = await dirSize('resumes/builds');
-  // Same rule as the worker (RESUME_AI): free Claude chat unless an API key does it automatically, or it's turned off.
-  const aiMode = (process.env.RESUME_AI ?? '').trim().toLowerCase();
-  const chatMode = aiMode === 'chat' || (aiMode !== 'off' && !process.env.ANTHROPIC_API_KEY);
+  // Same rule as the worker: Settings → Resume AI, else RESUME_AI in .env.
+  const { rows: [st] } = await db().query(`select resume_ai from settings limit 1`).catch(() => ({ rows: [] as any[] }));
+  const ai = aiConfig(st?.resume_ai);
+  const chatMode = ai.provider === 'chat';
+  const freeModel = FREE_PROVIDERS.includes(ai.provider);
 
   return (
     <div className="space-y-8">
       {pending && <meta httpEquiv="refresh" content="8" />}
       <PageHeader title="Resumes" subtitle={<>Your Overleaf resumes are the templates. For each job the app picks the one that matches best and makes a copy.
-        Claude then chooses and rewrites your experiences for the role, for free through Claude chat (copy a prompt, paste the answer back)
-        or automatically with an API key. It may use only facts from your own resumes and profile. The app checks that, fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.</>} />
+        An AI then rewrites your bullets for the role: for free with a local Ollama model, Groq or Gemini, through Claude chat (copy a prompt, paste the answer back),
+        or with the Claude API. It may use only facts from your own resumes, profile and master resume bank. The app checks that, fits the result to one page and compiles the PDF. Your Overleaf projects are never changed.
+        {' '}Now using <Link className="underline" href="/settings#resume-ai">{freeModel ? providerName(ai) : PROVIDER_LABELS[ai.provider]}</Link>.</>} />
 
       {typeof sp.error === 'string' && <div role="alert" className="panel border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{sp.error}</div>}
       {sp.need === 'template' && <div className="panel border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
@@ -78,7 +82,7 @@ export default async function Resumes({ searchParams }: { searchParams: Promise<
             </div>}
             {b.status !== 'queued' && <form action={deleteBuild.bind(null, b.id)}><button className="btn-ghost text-zinc-400 hover:text-red-600" title="Delete this resume and its files">Delete</button></form>}
           </div>
-          {b.status === 'queued' && <p className="subtle">{b.pasted_reply ? "Checking Claude's answer and compiling…" : 'Tailoring and compiling…'} this page refreshes by itself (usually under a minute).</p>}
+          {b.status === 'queued' && <p className="subtle">{b.pasted_reply ? "Checking Claude's answer and compiling…" : 'Tailoring and compiling…'} this page refreshes by itself ({ai.provider === 'ollama' ? 'a local model can take a few minutes' : 'usually under a minute'}).</p>}
           {b.status === 'failed' && <p className="whitespace-pre-wrap text-sm text-red-600">{b.error}</p>}
           {b.status === 'done' && <>
             <p className="text-xs text-zinc-500">{b.note}</p>

@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { canonicalUrl, upsertJob } from '@autopilot/core';
 import { normalizeQuestion } from '@autopilot/core/profile';
 import { CATEGORIES, categoryInterestFrom } from '@autopilot/core/category';
+import { PROVIDERS } from '@autopilot/core/resume-ai';
 import { checkPassword, endSession, requireAuth, startSession } from './auth';
 import { db, tx } from './db';
 
@@ -112,6 +113,21 @@ export async function saveSettings(fd: FormData) {
   await db().query(`update settings set max_per_day = least($1, 25), max_per_hour_per_domain = least($2, 3), min_gap_seconds = greatest($3, 30), max_gap_seconds = greatest($4, 30), target_season = $5`,
     [n('max_per_day', 25), n('max_per_hour_per_domain', 3), n('min_gap_seconds', 30), n('max_gap_seconds', 120), String(fd.get('target_season') ?? '2027')]);
   revalidatePath('/settings');
+}
+
+/** Settings → Resume AI: which model tailors resumes (API keys stay in .env). */
+export async function saveResumeAi(fd: FormData) {
+  await requireAuth();
+  const provider = String(fd.get('provider') ?? '');
+  const model = String(fd.get('model') ?? '').trim().slice(0, 120);
+  const url = String(fd.get('ollama_url') ?? '').trim().slice(0, 200);
+  const ollama_url = /^https?:\/\/[^\s]+$/.test(url) ? url : '';
+  const value = (PROVIDERS as readonly string[]).includes(provider)
+    ? { provider, model: /^[\w.:/@+-]*$/.test(model) ? model : '', ollama_url }
+    : {};
+  await db().query(`update settings set resume_ai = $1`, [value]);
+  revalidatePath('/settings');
+  revalidatePath('/resume');
 }
 
 export async function addBoard(fd: FormData) {

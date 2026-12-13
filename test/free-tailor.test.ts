@@ -1,0 +1,210 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
+import {
+  atsScore, buildEntries, checkBullet, cleanKeywords, freeTailor, matchBankEntry, techTerms, type Entry,
+} from '../apps/worker/src/templates/free-tailor.ts';
+import { aiConfig, jsonModelFor, ollamaJson, openAiCompatJson, parseJsonReply, type JsonModel } from '../apps/worker/src/templates/llm.ts';
+import { flattenMain } from '../apps/worker/src/templates/ai-tailor.ts';
+import { tailorForJob, tailorNote, type ReadyTemplate } from '../apps/worker/src/templates/run.ts';
+import type { ResumeBank } from '../apps/worker/src/templates/resume-bank.ts';
+import type { Files } from '../apps/worker/src/templates/project.ts';
+
+const fx = (f: string) => readFileSync(new URL(`./fixtures/overleaf-resume/${f}`, import.meta.url));
+const project = (): Files => new Map([['main.tex', fx('main.tex')], ['projects.tex', fx('projects.tex')]]);
+const job = { company: 'Rivet', role: 'Hardware Verification Intern',
+  jd_text: 'Requirements: SystemVerilog testbenches, FPGA, Python scripting, timing reports. Nice to have: RISC-V, UART, SPI.\nBenefits: free lunch.' };
+const bank: ResumeBank = { entries: [
+  { id: 'systems_lab', name: 'Systems Lab — Undergraduate Research Assistant', claims: [
+    { best: 'Ran 170 SystemVerilog regression tests nightly on the RISC-V pipeline with Verilator', n_resumes: 3, tools: ['SystemVerilog', 'Verilator'] },
+    { best: 'Wrote SystemVerilog testbenches for a RISC-V pipeline, catching 9 hazard bugs', n_resumes: 4 },
+  ] },
+  { id: 'acme', name: 'Acme Corp — Software Intern', claims: [{ best: 'Designed React dashboards used by 40 support agents', n_resumes: 2 }] },
+] };
+const pdf = async (n: number) => { const d = await PDFDocument.create(); for (let i = 0; i < n; i++) d.addPage(); return Buffer.from(await d.save()); };
+const onePage = async () => ({ pdf: await pdf(1), pages: 1 });
+
+const env = { ...process.env };
+afterEach(() => { process.env = { ...env }; });
+
+describe('resume AI settings', () => {
+  it('uses Settings first, then .env, and needs a key for Claude', () => {
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.RESUME_AI;
+    expect(aiConfig(null).provider).toBe('chat');
+    process.env.RESUME_AI = 'ollama';
+    expect(aiConfig(null)).toMatchObject({ provider: 'ollama', model: 'qwen3:8b', ollamaUrl: 'http://localhost:11434' });
+    expect(aiConfig({ provider: 'groq' })).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b' });
+    expect(aiConfig({ provider: 'claude' }).provider).toBe('chat');
+    // A model typed for Ollama doesn't follow you to Groq.
+    expect(aiConfig({ provider: 'groq', model: 'qwen3:8b' }).model).toBe('openai/gpt-oss-120b');
+    expect(aiConfig({ provider: 'ollama', model: 'llama3.1:8b', ollama_url: 'http://host.docker.internal:11434/' }))
+      .toMatchObject({ model: 'llama3.1:8b', ollamaUrl: 'http://host.docker.internal:11434' });
+    delete process.env.GROQ_API_KEY;
+    expect(jsonModelFor(aiConfig({ provider: 'groq' }))).toBeNull();
+  });
+
+  it('reads JSON even when a model wraps it', () => {
+    expect(parseJsonReply('{"a":1}')).toEqual({ a: 1 });
+    expect(parseJsonReply('Sure!\n```json\n{"a":2}\n```')).toEqual({ a: 2 });
+    expect(parseJsonReply('Here: {"a":3} done')).toEqual({ a: 3 });
+    expect(() => parseJsonReply('no json')).toThrow();
+  });
+
+  it('sends Ollama the JSON schema as `format`', async () => {
+    let sent: any;
+    const f = (async (url: string, init: any) => { sent = { url, body: JSON.parse(init.body) };
+      return new Response(JSON.stringify({ message: { content: '{"ok":true}' } })); }) as any;
+    const out = await ollamaJson({ model: 'qwen3:8b', ollamaUrl: 'http://localhost:11434' }, f)({ system: 'S', user: 'U', schema: { type: 'object' }, name: 'x' });
+    expect(out).toEqual({ ok: true });
+    expect(sent.url).toBe('http://localhost:11434/api/chat');
+    expect(sent.body).toMatchObject({ model: 'qwen3:8b', stream: false, format: { type: 'object' } });
+    expect(sent.body.messages[0]).toEqual({ role: 'system', content: 'S' });
+  });
+
+  it('explains a missing Ollama model or a stopped Ollama', async () => {
+    const missing = (async () => new Response('{"error":"model \\"qwen3:8b\\" not found, try pulling it first"}', { status: 404 })) as any;
+    await expect(ollamaJson({ model: 'qwen3:8b', ollamaUrl: 'http://x' }, missing)({ system: '', user: '', schema: {}, name: 'x' })).rejects.toThrow(/ollama pull qwen3:8b/);
+    const down = (async () => { throw new TypeError('fetch failed'); }) as any;
+    await expect(ollamaJson({ model: 'm', ollamaUrl: 'http://x' }, down)({ system: '', user: '', schema: {}, name: 'x' })).rejects.toThrow(/Start the Ollama app/);
+  });
+
+  it('falls back to JSON mode when an OpenAI-compatible API refuses the schema', async () => {
+    const formats: any[] = [];
+    const f = (async (_u: string, init: any) => {
+      const body = JSON.parse(init.body); formats.push(body.response_format);
+      return body.response_format.type === 'json_schema'
+        ? new Response('{"error":{"message":"response_format json_schema not supported"}}', { status: 400 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: '{"x":1}' } }] }));
+    }) as any;
+    const m = openAiCompatJson({ baseUrl: 'https://api.groq.com/openai/v1', apiKey: 'k', model: 'llama', label: 'Groq', strict: true }, f);
+    expect(await m({ system: '', user: '', schema: { type: 'object' }, name: 'n' })).toEqual({ x: 1 });
+    expect(formats.map((x) => x.type)).toEqual(['json_schema', 'json_object']);
+    expect(formats[0].json_schema).toMatchObject({ name: 'n', strict: true });
+  });
+});
+
+describe('free model tailoring', () => {
+  const flat = () => flattenMain(project(), 'main.tex');
+
+  it('finds each entry with its own bank evidence', () => {
+    const entries = buildEntries(flat(), job, bank);
+    expect(entries.map((e) => e.key)).toEqual(['E1', 'E2', 'E3']);
+    expect(entries[0].label).toMatch(/Undergraduate Research Assistant.*Systems Lab/);
+    expect(entries[0].bank?.id).toBe('systems_lab');
+    // The bank claim that repeats a template bullet isn't offered twice.
+    expect(entries[0].evidence.map((x) => x.text)).toContain('Ran 170 SystemVerilog regression tests nightly on the RISC-V pipeline with Verilator');
+    expect(entries[0].evidence.filter((x) => /9 hazard bugs/.test(x.text))).toHaveLength(1);
+    expect(entries[1].bank?.id).toBe('acme');
+    expect(matchBankEntry('Projects', bank)).toBeNull();
+  });
+
+  it('keeps only keywords that are in the posting', () => {
+    const kw = cleanKeywords({ required: ['SystemVerilog testbenches', 'FPGA', 'Kubernetes', 'fpga'], preferred: ['RISC-V', 'free lunch?'] }, job.jd_text);
+    expect(kw).toEqual({ required: ['SystemVerilog testbenches', 'FPGA'], preferred: ['RISC-V'] });
+  });
+
+  it('scores ATS match like the skill (2x Required; skills+bullet 1, bullet .75, skills .5)', () => {
+    const s = atsScore('Wrote SystemVerilog testbenches on an FPGA', 'Python, FPGA', { required: ['SystemVerilog', 'FPGA', 'Python'], preferred: ['UART'] });
+    // (2*.75 + 2*1 + 2*.5 + 0) / 7
+    expect(s.score).toBe(64);
+    expect(s.requiredMet).toBe(3);
+  });
+
+  it('rejects bullets that add numbers, tools or content the evidence lacks', () => {
+    const e: Entry = buildEntries(flat(), job, bank)[0];
+    const id = e.evidence.find((x) => /9 hazard bugs/.test(x.text))!.id;
+    const ok = checkBullet({ sources: [id], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' }, e, job.jd_text, new Set());
+    expect(ok).toEqual([]);
+    expect(checkBullet({ sources: [id], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 12 hazard bugs' }, e, job.jd_text, new Set()).join())
+      .toMatch(/numbers not in the cited evidence: 12/);
+    expect(checkBullet({ sources: [id], text: 'Verified a RISC-V pipeline in UVM with SystemVerilog testbenches, catching 9 hazard bugs' }, e, job.jd_text, new Set()).join())
+      .toMatch(/technical terms.*UVM/);
+    expect(checkBullet({ sources: ['E9.1'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' }, e, job.jd_text, new Set()).join())
+      .toMatch(/isn't this entry's/);
+    expect(checkBullet({ sources: [id], text: 'Leveraged SystemVerilog testbenches for a RISC-V pipeline, catching 9 hazard bugs' }, e, job.jd_text, new Set()).join())
+      .toMatch(/banned word/);
+    expect(checkBullet({ sources: [id], text: 'Verified a RISC-V pipeline, catching 9 hazard bugs and mentoring freshmen during weekly office hours sessions' }, e, job.jd_text, new Set()).join())
+      .toMatch(/adds content/);
+    expect(techTerms('Brought up STM32F446RE over I2C using Python', new Set(['Python']))).toEqual(expect.arrayContaining(['STM32F446RE', 'I2C', 'Python']));
+  });
+
+  it('rewrites from evidence, retries rejected bullets once, then keeps your own wording', async () => {
+    const calls: { name: string; user: string }[] = [];
+    const model: JsonModel = async ({ name, user }) => {
+      calls.push({ name, user });
+      if (name === 'ats_keywords') return { required: ['SystemVerilog testbenches', 'FPGA', 'Python', 'timing reports', 'Kubernetes'], preferred: ['RISC-V', 'UART'] };
+      const e = (k: string, bullets: { sources: string[]; text: string }[]) => ({ entry: k, bullets });
+      if (calls.filter((c) => c.name === 'tailored_bullets').length === 1) {
+        return { entries: [
+          e('E1', [
+            { sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' },
+            { sources: ['E1.2'], text: 'Scripted a Python tool that turns 2 GB of FPGA timing reports into dashboards' },
+            { sources: ['E1.4'], text: 'Ran 500 SystemVerilog regression tests nightly on the RISC-V pipeline with Verilator' },
+          ]),
+          e('E2', [{ sources: ['E2.2'], text: 'Reduced Postgres query latency by 35% by adding covering indexes' }]),
+          e('E3', [
+            { sources: ['E3.2'], text: 'Designed a UART and SPI controller in Verilog, verified on an Artix-7 FPGA' },
+            { sources: ['E3.3'], text: 'Trained a CNN in PyTorch on Kubernetes to classify 10 kinds of PCB defects at 94% accuracy' },
+          ]),
+        ], questions: [{ skill: 'UVM', evidence: 'SystemVerilog testbenches' }, { skill: 'Python', evidence: 'already shown' }] };
+      }
+      // The retry still invents a number for E1's third bullet.
+      return { entries: [
+        e('E1', [
+          { sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' },
+          { sources: ['E1.2'], text: 'Scripted a Python tool that turns 2 GB of FPGA timing reports into dashboards' },
+          { sources: ['E1.4'], text: 'Ran 900 SystemVerilog regression tests nightly' },
+        ]),
+        e('E3', [
+          { sources: ['E3.2'], text: 'Designed a UART and SPI controller in Verilog, verified on an Artix-7 FPGA' },
+          { sources: ['E3.3'], text: 'Trained a CNN in PyTorch to classify 10 kinds of PCB defects at 94% accuracy' },
+        ]),
+      ], questions: [] };
+    };
+    const r = await freeTailor(project(), 'main.tex', job, { json: model, bank });
+    expect(calls.map((c) => c.name)).toEqual(['ats_keywords', 'tailored_bullets', 'tailored_bullets']);
+    // Only the posting text and evidence go to the model, not the benefits section.
+    expect(calls[1].user).not.toContain('free lunch');
+    expect(calls[1].user).toContain('[E1.4] Ran 170 SystemVerilog regression tests');
+    expect(calls[2].user).toMatch(/REJECTED[\s\S]*numbers not in the cited evidence: 500/);
+    expect(calls[2].user).not.toContain('### E2');
+    const main = r.files.get('main.tex')!.toString();
+    expect(main).toContain('\\resumeItem{Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs}');
+    expect(main).toContain('\\resumeItem{Scripted a Python tool');
+    expect(main).toContain('94\\% accuracy');
+    expect(main.slice(main.indexOf('begin{document}'))).not.toMatch(/\b(500|900)\b|Kubernetes/);
+    // E2 got one valid bullet, so its other original bullet fills it back to two, word for word.
+    expect(main).toContain('\\resumeItem{Reduced Postgres query latency by 35\\% by adding covering indexes}');
+    expect(main).toContain('\\resumeItem{Designed React dashboards used by 40 support agents to triage tickets}');
+    expect(main).toContain('\\newcommand{\\resumeItem}');
+    expect(main).toContain('Python, C++, SystemVerilog, SQL');
+    expect(r.keywords.required).not.toContain('Kubernetes');
+    expect(r.changes[0]).toMatch(/^ATS keyword match \d+% → \d+% \(Required \d\/4 met\)$/);
+    expect(r.changes.join('\n')).toContain('To confirm: did you use UVM?');
+    expect(r.changes.join('\n')).not.toContain('did you use Python');
+    expect(r.changes.join('\n')).toMatch(/Systems Lab: 2 bullets/);
+  });
+
+  it('tailorForJob uses the free model and falls back with a clear warning', async () => {
+    const chosen: ReadyTemplate = { id: 'hw', name: 'Hardware', main_file: 'main.tex', dir: 'x', files: project(), text: flattenMain(project(), 'main.tex'), isDefault: true };
+    const good: JsonModel = async ({ name }) => name === 'ats_keywords' ? { required: ['FPGA'], preferred: [] }
+      : { entries: [{ entry: 'E1', bullets: [{ sources: ['E1.3'], text: 'Verified a RISC-V pipeline with SystemVerilog testbenches, catching 9 hazard bugs' }] }], questions: [] };
+    const t = await tailorForJob({ chosen, others: [] }, job, { json: good, compile: onePage });
+    expect(t.ai).toBe(true);
+    expect(tailorNote('Hardware', t)).toMatch(/Free model tailored your Overleaf resume "Hardware".*checked against your own resumes/);
+    const down: JsonModel = async () => { throw new Error('Ollama is not reachable at http://localhost:11434 (ECONNREFUSED). Start the Ollama app, then try again.'); };
+    const f = await tailorForJob({ chosen, others: [] }, job, { json: down, compile: onePage });
+    expect(f.ai).toBe(false);
+    expect(f.warnings[0]).toMatch(/wasn't used \(Ollama is not reachable/);
+  });
+});
+
+describe('lab equipment claims', () => {
+  it('needs the cited evidence to name the equipment', () => {
+    const e: Entry = { key: 'E1', label: 'ECE 110', group: { bullets: [], sep: '\n' }, notes: [], bank: null,
+      evidence: [{ id: 'E1.1', from: 'bank', text: 'Measured RC circuits with oscilloscopes, DMMs and waveform generators' }] };
+    expect(checkBullet({ sources: ['E1.1'], text: 'Characterized RC circuits with an oscilloscope, DMM and waveform generator' }, e, '', new Set())).toEqual([]);
+    expect(checkBullet({ sources: ['E1.1'], text: 'Characterized RC circuits with an oscilloscope after soldering the boards' }, e, '', new Set()).join())
+      .toMatch(/lab equipment or skills not in the cited evidence: soldering/);
+  });
+});

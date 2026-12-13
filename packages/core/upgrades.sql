@@ -146,3 +146,4 @@ alter table resume_builds add column if not exists changes jsonb not null defaul
 alter table resume_builds add column if not exists prompt_path text;    -- $0 mode: the prompt to paste into Claude chat
 alter table resume_builds add column if not exists pasted_reply text;   -- Claude chat's reply, pasted back on the Resumes page
 alter table jobs add column if not exists jd_fetched_at timestamptz;   -- when the worker last tried to read the JD of a list-only job
+alter table settings add column if not exists resume_ai jsonb not null default '{}'::jsonb;   -- which AI tailors resumes: {provider, model, ollama_url} (see core/resume-ai.ts)

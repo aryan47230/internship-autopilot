@@ -16,7 +16,9 @@ import {
 import {
   aiTailor, applyAiBody, chatPrompt, flattenMain, parseChatReply, pickTemplate, resumeAiMode, resumeModelFromEnv, resumePrompt, type ResumeModel,
 } from './ai-tailor.ts';
-import { bankFactsFor } from './resume-bank.ts';
+import { freeTailor } from './free-tailor.ts';
+import { aiConfig, FREE_PROVIDERS, jsonModelFor, providerName, providerProblem, type AiConfig, type JsonModel } from './llm.ts';
+import { bankFactsFor, loadResumeBank } from './resume-bank.ts';
 import { fitOnePage, planTailoring, renderTailored, type TailorJob, type TailorPlan } from './tailor.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -78,9 +80,10 @@ export async function tailorProject(template: Files, main: string, job: TailorJo
   };
 }
 
-export function tailorNote(name: string, t: TailoredProject & { ai?: boolean; chat?: boolean }) {
+export function tailorNote(name: string, t: TailoredProject & { ai?: boolean; chat?: boolean; provider?: string }) {
   const fit = t.dropped ? `, left out ${t.dropped} bullet(s) to fit one page` : '';
   if (t.chat) return `Claude chat's rewrite of your Overleaf resume "${name}", checked against your own resumes and profile${fit}`;
+  if (t.ai && t.provider && t.provider !== 'Claude') return `${t.provider} tailored your Overleaf resume "${name}" to this job (free); every bullet was checked against your own resumes and master resume bank${fit}`;
   if (t.ai) return `Claude tailored your Overleaf resume "${name}" to this job using only your own resumes and profile${fit}`;
   return `Your Overleaf resume "${name}": ${t.reordered} list(s) reordered for the job`
     + `${t.rewritten ? `, ${t.rewritten} bullet(s) rewritten` : ''}`
@@ -115,19 +118,45 @@ export async function chooseTemplate(job: TailorJob, profile?: Profile | null, t
   return chosen ? { chosen, others: all.filter((t) => t !== chosen) } : null;
 }
 
+/** The resume AI picked in Settings (settings.resume_ai), else .env. */
+export async function loadAiConfig(): Promise<AiConfig> {
+  const row = await db().query(`select resume_ai from settings limit 1`).then((r) => r.rows[0]).catch(() => null);
+  return aiConfig(row?.resume_ai ?? null);
+}
+
 /**
- * Tailors a template to a job. With ANTHROPIC_API_KEY, Claude rewrites it from your own resumes and
+ * Tailors a template to a job. With a free model (Ollama, Groq, Gemini picked in Settings), the
+ * structured pipeline in free-tailor.ts rewrites the bullets from your evidence. With ANTHROPIC_API_KEY, Claude rewrites it from your own resumes and
  * profile (checked, then fitted to one page); without a key, or if that fails, the local tailoring
  * reorders and trims your bullets.
  */
 export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof chooseTemplate>>>, job: TailorJob, opts: {
   profile?: Profile | null; rewrites?: { original: string; tailored: string }[];
   compile?: (files: Files, main: string) => Promise<{ pdf: Buffer; pages: number }>; model?: ResumeModel | null;
-}): Promise<TailoredProject & { ai: boolean; changes: string[] }> {
+  /** A free JSON model (tests); otherwise from the config. */
+  json?: JsonModel | null; ai?: AiConfig;
+}): Promise<TailoredProject & { ai: boolean; changes: string[]; provider?: string }> {
   const { chosen, others } = c;
-  const model = opts.model === undefined ? (resumeAiMode() === 'api' ? resumeModelFromEnv() : null) : opts.model;
+  const explicit = opts.model !== undefined || opts.json !== undefined;
+  const cfg = opts.ai ?? (explicit ? null : await loadAiConfig());
+  const json = opts.json !== undefined ? opts.json : cfg ? jsonModelFor(cfg) : null;
+  const model = opts.model !== undefined ? opts.model : (cfg?.provider === 'claude' ? resumeModelFromEnv() : null);
   const fallbackWarnings: string[] = [];
-  if (model) {
+  const free = cfg && FREE_PROVIDERS.includes(cfg.provider) ? providerName(cfg) : opts.json ? 'Free model' : null;
+  if (json) {
+    try {
+      const ai = await freeTailor(chosen.files, chosen.main_file, job,
+        { json, bank: loadResumeBank(), profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })) });
+      const t = await tailorProject(ai.files, chosen.main_file, job, { profile: opts.profile, keepOrder: true, compile: opts.compile });
+      return { ...t, ai: true, changes: ai.changes, provider: free ?? 'Free model' };
+    } catch (e: any) {
+      log('free resume model failed, using local tailoring', e?.message);
+      fallbackWarnings.push(`${free ?? 'The free model'}'s version wasn't used (${String(e?.message ?? e).slice(0, 240)}). This one only reorders and trims your template.`);
+    }
+  } else if (cfg && FREE_PROVIDERS.includes(cfg.provider)) {
+    fallbackWarnings.push(`${providerProblem(cfg) ?? `${providerName(cfg)} isn't set up`}. This one only reorders and trims your template.`);
+  }
+  if (model && !json) {
     try {
       const ai = await aiTailor(chosen.files, chosen.main_file, job,
         { model, profile: opts.profile, otherResumes: others.map((o) => ({ name: o.name, text: o.text })), bank: bankFactsFor(job) });
@@ -137,7 +166,7 @@ export async function tailorForJob(c: NonNullable<Awaited<ReturnType<typeof choo
       log('AI resume failed, using local tailoring', e?.message);
       fallbackWarnings.push(`Claude's version wasn't used (${String(e?.message ?? e).slice(0, 200)}). This one only reorders and trims your template.`);
     }
-  } else if (resumeAiMode() === 'off') fallbackWarnings.push('Claude is off (RESUME_AI=off), so the app only reorders and trims your template.');
+  } else if (!json && (cfg ? cfg.provider === 'off' : resumeAiMode() === 'off')) fallbackWarnings.push('Claude is off (RESUME_AI=off), so the app only reorders and trims your template.');
   const t = await tailorProject(chosen.files, chosen.main_file, job, { profile: opts.profile, rewrites: opts.rewrites, compile: opts.compile });
   return { ...t, warnings: [...fallbackWarnings, ...t.warnings], ai: false, changes: [] };
 }
@@ -184,6 +213,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
       where b.status = 'queued' order by b.created_at limit 3`);
   if (!rows.length) return 0;
   const { rows: [prof] } = await db().query(`select data from profile order by updated_at desc limit 1`);
+  const cfg = model === undefined ? await loadAiConfig() : null;
   for (const b of rows) {
     try {
       if (!b.auto_template && !b.template_id) throw new Error('Template is missing or was removed');
@@ -195,7 +225,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
           where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
       const others = c.others.map((o) => ({ name: o.name, text: o.text }));
       const base = `resumes/builds/${b.id}`;
-      let t: TailoredProject & { ai: boolean; chat?: boolean; changes: string[] };
+      let t: TailoredProject & { ai: boolean; chat?: boolean; changes: string[]; provider?: string };
       let promptPath: string | null = b.prompt_path ?? null;
       if (b.pasted_reply) {
         // You pasted Claude chat's answer: same checks as the API path, no fallback (you see what was wrong).
@@ -211,9 +241,10 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
         const { rows: [pk] } = await db().query(
           `select p.tailored_bullets from packets p join applications a on a.id = p.application_id
             where a.job_id = $1 order by p.created_at desc limit 1`, [b.job_id]).catch(() => ({ rows: [] as any[] }));
-        t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile, model });
+        t = await tailorForJob(c, b, { profile: prof?.data ?? null, rewrites: pk?.tailored_bullets ?? [], compile,
+          ...(model === undefined ? { ai: cfg! } : { model }) });
         // $0 mode: a prompt you can paste into Claude chat for the smart version.
-        if (!t.ai && resumeAiMode() === 'chat') {
+        if (!t.ai && (cfg ? cfg.provider === 'chat' : resumeAiMode() === 'chat')) {
           const prompt = resumePrompt(c.chosen.files, c.chosen.main_file, b, { profile: prof?.data, otherResumes: others, bank: bankFactsFor(b) });
           promptPath = await putFile(`${base}/claude-prompt.txt`, Buffer.from(chatPrompt(prompt), 'utf8'));
         }
@@ -224,7 +255,7 @@ export async function runPendingBuilds(compile?: (files: Files, main: string) =>
         [b.id, await putFile(`${base}/resume.pdf`, t.pdf), await putFile(`${base}/${c.chosen.main_file.split('/').pop()}`, t.tex),
          await putFile(`${base}/overleaf.zip`, t.zip), tailorNote(c.chosen.name, t), JSON.stringify(t.warnings), c.chosen.id,
          JSON.stringify(t.changes), promptPath]);
-      log('resume built', b.id, b.company, b.role, c.chosen.name, t.chat ? '(Claude chat)' : t.ai ? '(Claude)' : '(local)');
+      log('resume built', b.id, b.company, b.role, c.chosen.name, t.chat ? '(Claude chat)' : t.ai ? `(${t.provider ?? 'Claude'})` : '(local)');
     } catch (e: any) {
       await db().query(`update resume_builds set status = 'failed', error = $2, finished_at = now() where id = $1`, [b.id, String(e?.message ?? e).slice(0, 800)]);
     }
