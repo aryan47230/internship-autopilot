@@ -378,3 +378,42 @@ export async function dismissImport(id: string) {
   await db().query(`update profile_imports set status = 'dismissed' where id = $1`, [id]);
   revalidatePath('/profile');
 }
+
+// ---------- Inbox import (the web version of `cli inbox events.json`) ----------
+
+export type InboxImportRow = { outcome: string; kind: string; company: string; role: string; change: string; note: string };
+export type InboxImportState = { error?: string; dryRun?: boolean; rows?: InboxImportRow[] } | null;
+
+/**
+ * Paste the JSON array of inbox events (see docs/agents.md) on the Tracker page. "Preview" runs it as a
+ * dry run; "Import" records it. Same rules as the CLI: each email counts once, statuses only move forward,
+ * and applied events keep the email's date as the applied date.
+ */
+export async function importInbox(_: InboxImportState, fd: FormData): Promise<InboxImportState> {
+  await requireAuth();
+  const raw = String(fd.get('events') ?? '').trim();
+  const dryRun = fd.get('mode') !== 'import';
+  if (!raw) return { error: 'Paste a JSON array of events.' };
+  if (raw.length > 500_000) return { error: 'That paste is too long (500,000 characters max).' };
+  let events: unknown;
+  try { events = JSON.parse(raw); } catch (e) { return { error: `Not valid JSON: ${(e as Error).message}` }; }
+  if (!Array.isArray(events)) return { error: 'The paste must be a JSON array: [ { "kind": "applied", ... } ]' };
+  if (events.length > 500) return { error: 'At most 500 events at a time.' };
+  const { recordInboxEvents } = await import('@autopilot/core/inbox');
+  const results = await tx('inbox', (c) => recordInboxEvents(c, events as never[], { dryRun }));
+  if (!dryRun && results.some((r) => r.outcome === 'added' || r.outcome === 'updated')) {
+    await db().query(`update settings set sheets_synced_at = null`).catch(() => {}); // the worker re-syncs the sheet
+    revalidatePath('/applications');
+  }
+  return {
+    dryRun,
+    rows: results.map((r) => ({
+      outcome: r.outcome,
+      kind: String(r.event?.kind ?? ''),
+      company: String(r.company ?? r.event?.company ?? ''),
+      role: String(r.role ?? r.event?.role ?? ''),
+      change: r.to_status ? `${r.from_status ?? 'new'} → ${r.to_status}` : '',
+      note: r.note ?? '',
+    })),
+  };
+}
