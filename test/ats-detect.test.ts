@@ -117,6 +117,12 @@ describe.runIf(existsSync(chromium.executablePath()))('detection in a real brows
     expect(r.get('resume')).toMatchObject({ label: 'Resume/CV', required: true });
     expect(r.form.warnings[0]).toMatch(/503/);
   });
+  it('Greenhouse on a company site: accepts a guessed board only when the job links back to that site', async () => {
+    const job = (site: string) => async () => ({ ...SCHEMA, absolute_url: `https://${site}/jobs?gh_jid=1` });
+    const r = await detect('https://careers.withacme.com/jobs?gh_jid=1', GREENHOUSE, job('careers.withacme.com'));
+    expect(r.form.target.board).toBe('withacme');
+    await expect(detect('https://careers.withacme.com/jobs?gh_jid=1', '<p>Careers</p>', job('other.com'))).rejects.toThrow(/board name/);
+  }, 20_000);
   it('Lever: real question wording instead of cards[...] names', async () => {
     const r = await detect('https://jobs.lever.co/acme/1', LEVER, async () => ({}));
     expect(r.form.title).toBe('SWE Intern');

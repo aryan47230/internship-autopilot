@@ -13,6 +13,31 @@ const fetchJson: FetchJson = async (url) => {
   return res.json();
 };
 
+/** Try the company's own name as the board, and accept it only if Greenhouse says that job lives on this site. */
+async function guessBoard(url: string, jobId: string, getJson: FetchJson): Promise<string | null> {
+  const site = (u: string) => new URL(u).hostname.split('.').slice(-2).join('.').toLowerCase();
+  const name = site(url).split('.')[0];
+  for (const board of new Set([name, name.replace(/^(with|join|get|go|at)(?=\w{3})/, '')])) {
+    const job = await getJson(greenhouseSchemaUrl(board, jobId)).catch(() => null);
+    try { if (job && site(job.absolute_url) === site(url)) return board; } catch { /* no usable link */ }
+  }
+  return null;
+}
+
+/** Look for the Greenhouse embed on the company's page. A page that refuses us is left alone. */
+async function boardFromPage(page: Page, url: string): Promise<string | null> {
+  let board: string | null = null;
+  const watch = (r: { url(): string }) => { board ??= findGreenhouseBoard(r.url()); };
+  page.on('request', watch);
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  for (let i = 0; i < 16 && !board && (res?.status() ?? 0) < 400; i++) {
+    board = findGreenhouseBoard(await page.content().catch(() => ''));
+    if (!board) await page.waitForTimeout(500);
+  }
+  page.off('request', watch);
+  return board;
+}
+
 /** Open a posting's form and list its fields. Never types, clicks or submits. */
 export async function detectForm(page: Page, url: string, getJson: FetchJson = fetchJson): Promise<DetectedForm> {
   let target = detectPlatform(url);
@@ -20,9 +45,7 @@ export async function detectForm(page: Page, url: string, getJson: FetchJson = f
   const open = (u: string) => page.goto(u, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
   if (target.platform === 'greenhouse' && target.jobId && !target.board) {
-    await open(url);
-    await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-    const board = findGreenhouseBoard(await page.content());
+    const board = await guessBoard(url, target.jobId, getJson) ?? await boardFromPage(page, url);
     if (!board) throw new Error("This company page doesn't show its Greenhouse board name. Paste the greenhouse.io link instead.");
     target = greenhouseTarget(board, target.jobId);
   }
