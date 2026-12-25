@@ -382,7 +382,7 @@ export async function dismissImport(id: string) {
 // ---------- Inbox import (the web version of `cli inbox events.json`) ----------
 
 export type InboxImportRow = { outcome: string; kind: string; company: string; role: string; change: string; note: string };
-export type InboxImportState = { error?: string; dryRun?: boolean; rows?: InboxImportRow[] } | null;
+export type InboxImportState = { error?: string; dryRun?: boolean; rows?: InboxImportRow[]; raw?: string } | null;
 
 /**
  * Paste the JSON array of inbox events (see docs/agents.md) on the Tracker page. "Preview" runs it as a
@@ -396,9 +396,9 @@ export async function importInbox(_: InboxImportState, fd: FormData): Promise<In
   if (!raw) return { error: 'Paste a JSON array of events.' };
   if (raw.length > 500_000) return { error: 'That paste is too long (500,000 characters max).' };
   let events: unknown;
-  try { events = JSON.parse(raw); } catch (e) { return { error: `Not valid JSON: ${(e as Error).message}` }; }
-  if (!Array.isArray(events)) return { error: 'The paste must be a JSON array: [ { "kind": "applied", ... } ]' };
-  if (events.length > 500) return { error: 'At most 500 events at a time.' };
+  try { events = JSON.parse(raw); } catch (e) { return { error: `Not valid JSON: ${(e as Error).message}`, raw }; }
+  if (!Array.isArray(events)) return { error: 'The paste must be a JSON array: [ { "kind": "applied", ... } ]', raw };
+  if (events.length > 500) return { error: 'At most 500 events at a time.', raw };
   const { recordInboxEvents } = await import('@autopilot/core/inbox');
   const results = await tx('inbox', (c) => recordInboxEvents(c, events as never[], { dryRun }));
   if (!dryRun && results.some((r) => r.outcome === 'added' || r.outcome === 'updated')) {
@@ -407,6 +407,7 @@ export async function importInbox(_: InboxImportState, fd: FormData): Promise<In
   }
   return {
     dryRun,
+    raw: dryRun ? raw : '', // keep the paste after Preview so Import can follow; clear it after Import
     rows: results.map((r) => ({
       outcome: r.outcome,
       kind: String(r.event?.kind ?? ''),

@@ -24,7 +24,7 @@ export function InboxImport() {
         Preview first; nothing is saved until you press Import.
       </p>
       <form action={action} className="mt-3 space-y-3">
-        <textarea name="events" rows={8} className="input w-full font-mono text-xs" placeholder={EXAMPLE} required />
+        <textarea key={state?.raw ?? ''} name="events" rows={8} className="input w-full font-mono text-xs" placeholder={EXAMPLE} defaultValue={state?.raw ?? ''} required />
         <div className="flex gap-2">
           <button name="mode" value="preview" className="btn" disabled={pending}>Preview</button>
           <button name="mode" value="import" className="btn-primary" disabled={pending}>Import</button>
