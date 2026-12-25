@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { ago, STAGES, STATUS_CLS, statusLabel } from '@/lib/format';
 import { CompanyAvatar, PageHeader, Tabs } from '../ui';
+import { InboxImport } from './inbox-import';
 
 const fmt = (d: string | Date | null) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—');
 
@@ -26,6 +27,7 @@ export default async function Applications({ searchParams }: { searchParams: Pro
   return (
     <div>
       <PageHeader title="Tracker" subtitle="Every application, from shortlisted to offer." />
+      <InboxImport />
       <Tabs tabs={[
         { href: '/applications', label: 'All', on: !statuses, count: all },
         ...STAGES.map((s) => ({ href: `/applications?stage=${s.key}`, label: s.label, on: stage?.key === s.key, count: n(s.statuses) })),
