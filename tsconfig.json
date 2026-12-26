@@ -11,5 +11,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["packages/*/src", "apps/worker/src", "test"]
+  "include": ["packages/*/src", "apps/worker/src", "apps/dashboard/src", "test"]
 }

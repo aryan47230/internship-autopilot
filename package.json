@@ -11,6 +11,7 @@
     "db:import-postgres": "tsx --env-file=.env packages/db/src/import-postgres.ts",
     "worker": "tsx --env-file=.env apps/worker/src/main.ts",
     "poller": "tsx --env-file-if-exists=.env apps/worker/src/poller/main.ts",
+    "dashboard": "tsx --env-file-if-exists=.env apps/dashboard/src/server.ts",
     "ingest": "tsx --env-file=.env apps/worker/src/cli.ts ingest",
     "web": "next dev apps/web -p 3000",
     "test": "vitest run",

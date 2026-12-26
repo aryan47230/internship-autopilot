@@ -145,3 +145,10 @@ create table alerts (
 -- Short links already followed, and lists already read (etag), so neither is fetched twice
 create table links (url text primary key, target text not null);
 create table feeds (name text primary key, etag text, first_read_at text, last_read_at text, error text);
+
+-- What you decided about a job before applying. No row means it is still new to you.
+create table triage (
+  job_id integer primary key references jobs(id) on delete cascade,
+  state text not null check (state in ('saved','skipped')),
+  at text not null default current_timestamp
+);

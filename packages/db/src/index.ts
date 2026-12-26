@@ -5,7 +5,15 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export type Db = Database.Database;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+/** What to run on a database made by an older version. MIGRATIONS[n] takes version n to n + 1. */
+const MIGRATIONS: Record<number, string> = {
+  1: `create table triage (
+    job_id integer primary key references jobs(id) on delete cascade,
+    state text not null check (state in ('saved','skipped')),
+    at text not null default current_timestamp
+  );`,
+};
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const dbPath = () => resolve(root, process.env.AUTOPILOT_DB || 'storage/autopilot.db');
@@ -22,6 +30,10 @@ export function openDb(path = dbPath()): Db {
     const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
     db.transaction(() => { db.exec(schema); db.pragma(`user_version = ${SCHEMA_VERSION}`); })();
   }
+  // The version is read again inside the lock, in case the checker and the dashboard start together.
+  db.transaction(() => {
+    for (let v = db.pragma('user_version', { simple: true }) as number; v < SCHEMA_VERSION; v++) { db.exec(MIGRATIONS[v]); db.pragma(`user_version = ${v + 1}`); }
+  }).immediate();
   return db;
 }
 
