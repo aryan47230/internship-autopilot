@@ -8,7 +8,9 @@
   ],
   "scripts": {
     "db:migrate": "tsx --env-file=.env packages/core/src/migrate.ts",
+    "db:import-postgres": "tsx --env-file=.env packages/db/src/import-postgres.ts",
     "worker": "tsx --env-file=.env apps/worker/src/main.ts",
+    "poller": "tsx --env-file-if-exists=.env apps/worker/src/poller/main.ts",
     "ingest": "tsx --env-file=.env apps/worker/src/cli.ts ingest",
     "web": "next dev apps/web -p 3000",
     "test": "vitest run",
