@@ -18,7 +18,7 @@ import { HOT_SECONDS, pollLoop, QUIET_SECONDS, type LoopStats } from './poll.ts'
 const LIST_MINUTES = 5;
 const CRAWL_DAYS = 7;
 /** Requests per second. None of the three publishes a limit for these feeds, so stay modest and obey any "slow down". */
-const PACE: Record<BoardPlatform, number> = { greenhouse: 8, ashby: 5, lever: 4 };
+const PACE: Record<BoardPlatform, number> = { greenhouse: 10, ashby: 5, lever: 4 };
 const log = (m: string) => console.log(`${new Date().toLocaleTimeString()}  ${m}`);
 
 async function run(db: Db, once: boolean) {
