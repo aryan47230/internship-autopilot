@@ -157,5 +157,6 @@ describe('lists and discovery', () => {
     const blocks = await blocksFor('co,lever,jobs)/', 'x', idx.length, async (_, a, b) => idx.subarray(a, b + 1));
     expect(blocks.map((b) => b.offset)).toEqual([39990, 40000, 40010]); // plus the block before, which can hold the first keys
   });
-  it('obeys Retry-After and backs off longer without one', () => { const l = new Lane('x', 1); expect(l.slowDown('120')).toBe(120_000); const m = new Lane('y', 1); expect([m.slowDown(null), m.slowDown(null)]).toEqual([30_000, 60_000]); });
+  it('obeys Retry-After and backs off longer without one', () => { const l = new Lane('x', 1); expect(l.slowDown('120')).toBe(120_000); const m = new Lane('y', 1); expect(m.slowDown(null)).toBe(30_000); m.pausedUntil = 0; expect(m.slowDown(null)).toBe(60_000); });
+  it('counts several refusals at once as one', () => { const l = new Lane('x', 1); for (let i = 0; i < 6; i++) l.slowDown(null); expect(l.pausedUntil - Date.now()).toBeLessThanOrEqual(30_000); l.pausedUntil = 0; expect(l.slowDown(null)).toBe(60_000); });
 });

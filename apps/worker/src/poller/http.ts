@@ -12,10 +12,12 @@ export class Lane {
     const at = Math.max(Date.now(), this.next, this.pausedUntil);
     this.next = at + 1000 / this.perSecond;
     if (at > Date.now()) await sleep(at - Date.now());
+    while (this.pausedUntil > Date.now()) await sleep(this.pausedUntil - Date.now()); // asked to wait while queued
   }
   /** The server said slow down. Obey Retry-After, or back off for longer each time. */
   slowDown(retryAfter: string | null) {
-    const asked = Number(retryAfter) * 1000;
+    const asked = Number(retryAfter) * 1000, left = this.pausedUntil - Date.now();
+    if (left > 0 && !(asked > left)) return left; // replies to requests already under way are the same "slow down"
     const ms = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 3_600_000) : this.pause;
     this.pause = Math.min(this.pause * 2, 900_000);
     this.pausedUntil = Math.max(this.pausedUntil, Date.now() + ms);
