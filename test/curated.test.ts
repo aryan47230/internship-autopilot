@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { copiesOf, copyKey, dateBlockers, defenseEmployer, degreeBlocker, graduationBlocker, minGpa, postingVerdict, visaBlockers, type Me, type Posting } from '../apps/worker/src/poller/curated.ts';
 import { duePages, readPage, readPages, savePage, SlowDown } from '../apps/worker/src/poller/pages.ts';
+import { Lane } from '../apps/worker/src/poller/http.ts';
 import { loadRules } from '../apps/worker/src/poller/filter.ts';
 import { datesFromHtml, isoDay } from '../apps/worker/src/ingest/jd-fetch.ts';
 import { openDb, saveJob, type Db, type FoundJob } from '../packages/db/src/index.ts';
@@ -107,6 +108,9 @@ describe('employer dates', () => {
     expect(await readPage(url, reply(200, { jobPostingInfo: { startDate: '2026-11-02', jobDescription: '<p>Build things</p>' } }))).toEqual({ closed: false, date: '2026-11-02', description: 'Build things' });
     expect((await readPage(url, reply(404)))?.closed).toBe(true); expect(await readPage(url, reply(500))).toBeNull();
     await expect(readPage(url, reply(429))).rejects.toThrow(SlowDown);
+    const lane = new Lane('workday', 1);
+    await expect(readPage(url, async () => ({ status: 429, etag: null, text: '<script>window._cf_chl_opt = {}</script>' }), lane)).rejects.toThrow(SlowDown);
+    expect(lane.pausedUntil - Date.now()).toBeGreaterThan(23 * 3_600_000);
   });
 });
 
@@ -134,6 +138,13 @@ describe('in the database', () => {
     savePage(db, due[0], { closed: false, date: '2026-10-05', description: `${FILL} Must be a U.S. citizen.` }, loadRules(db));
     expect(db.prepare('select posted_at, sponsorship, hidden_reason from jobs where id = ?').get(id)).toMatchObject({ posted_at: '2026-10-05 00:00:00', sponsorship: 'citizens_only', hidden_reason: 'US citizens only' });
     expect(duePages(db)).toEqual([]);
+  });
+  it('stops at the first bot check instead of asking for the other jobs there', async () => {
+    const db = openDb(':memory:'); let asked = 0;
+    for (const i of [1, 2, 3]) add(db, { description: null, apply_url: `https://t${i}.wd1.myworkdayjobs.com/Ext/job/Austin/Intern_R${i}` });
+    const fetcher = async () => { asked++; return { status: 429, etag: null, text: 'window._cf_chl_opt = {}' }; };
+    expect(await readPages(db, () => loadRules(db), { fetcher })).toMatchObject({ read: 0, waiting: 1 }); expect(asked).toBe(1);
+    expect(duePages(db)).toHaveLength(3);
   });
   it('leaves a job due when its site says slow down', async () => {
     const db = openDb(':memory:'), id = add(db, { description: null });

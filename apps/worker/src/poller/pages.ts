@@ -5,7 +5,7 @@
 import { utc, type Db } from '@autopilot/db';
 import { datesFromHtml, isoDay, jdSource } from '../ingest/jd-fetch.ts';
 import { judge, type Rules } from './filter.ts';
-import { get, Lane, type Get } from './http.ts';
+import { get, Lane, sleep, type Get } from './http.ts';
 
 const DAYS = 8;
 const REREAD_HOURS = 24;
@@ -24,6 +24,7 @@ export function duePages(db: Db, now = new Date()): Job[] {
 }
 
 export interface PageRead { closed: boolean; date: string | null; description: string | null }
+const BOT_CHECK = /_cf_chl_opt|cf-challenge/;
 const SLOW_DOWN = [429, 403, 503];
 /** The site asked us to wait, so the job stays due. */
 export class SlowDown extends Error {}
@@ -33,6 +34,10 @@ export async function readPage(url: string, fetcher: Get = get, lane?: Lane): Pr
   if (!src) return null;
   const res = await fetcher(src.url, { lane, timeout: 15_000, headers: { accept: src.kind === 'json' ? 'application/json' : 'text/html' } });
   if (res.status === 404 || res.status === 410) return { closed: true, date: null, description: null };
+  if (BOT_CHECK.test(res.text)) { // a person is wanted here: don't try to get past it, leave the site alone for a day
+    if (lane) lane.pausedUntil = Date.now() + 86_400_000;
+    throw new SlowDown();
+  }
   if (SLOW_DOWN.includes(res.status)) throw new SlowDown();
   if (res.status !== 200) return null;
   if (src.kind === 'html') return { closed: false, date: datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, 20_000) ?? null };
@@ -57,7 +62,7 @@ export function savePage(db: Db, j: Job, p: PageRead | null, rules: Rules, now =
 
 /** Kept between batches, so a site that asked us to wait is left alone for as long as it said. */
 const lanes = new Map<string, Lane>();
-/** All Workday sites share one limit, so they share one pace, a page every 3 seconds. */
+/** All Workday sites sit behind the same bot check, so they share one pace, and one refusal covers them all. */
 const laneFor = (url: string) => {
   const host = new URL(url).hostname, name = host.endsWith('.myworkdayjobs.com') ? 'workday' : host;
   let lane = lanes.get(name);
@@ -68,12 +73,18 @@ const laneFor = (url: string) => {
 /** Read one batch of due pages, a second or more apart for any one site. */
 export async function readPages(db: Db, rules: () => Rules, opts: { stop?: () => boolean; fetcher?: Get } = {}) {
   const jobs = duePages(db).filter((j) => laneFor(j.apply_url).pausedUntil <= Date.now()).slice(0, BATCH), out = { read: 0, described: 0, dated: 0, closed: 0, waiting: 0 };
+  const busy = new Set<Lane>(); // one reader per site, so nobody is left queueing for a site that then asks us to wait
   const worker = async () => {
-    for (let j = jobs.shift(); j && !opts.stop?.(); j = jobs.shift()) {
+    while (!opts.stop?.()) {
+      const open = jobs.filter((j) => laneFor(j.apply_url).pausedUntil <= Date.now());
+      if (!open.length) return;
+      const j = open.find((o) => !busy.has(laneFor(o.apply_url)));
+      if (!j) { await sleep(200); continue; }
+      jobs.splice(jobs.indexOf(j), 1);
       const lane = laneFor(j.apply_url);
-      if (lane.pausedUntil > Date.now()) continue; // this site asked us to wait: its jobs stay due for the next batch
+      busy.add(lane);
       let p: PageRead | null = null;
-      try { p = await readPage(j.apply_url, opts.fetcher, lane); } catch (e) { if (e instanceof SlowDown) { out.waiting++; continue; } }
+      try { p = await readPage(j.apply_url, opts.fetcher, lane); } catch (e) { if (e instanceof SlowDown) { out.waiting++; continue; } } finally { busy.delete(lane); }
       savePage(db, j, p, rules());
       out.read++;
       if (p?.closed) out.closed++;
