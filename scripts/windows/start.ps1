@@ -46,13 +46,14 @@ try {
   if ($dbLine -match '@([^:/]+)(:(\d+))?/') { $dbHost = $Matches[1]; if ($Matches[3]) { $dbPort = [int]$Matches[3] } }
   for ($i = 0; $i -lt 120 -and -not (Test-Port $dbHost $dbPort); $i++) { Start-Sleep -Seconds 1 }
 
-  # 2) Update from GitHub (only fast-forwards; skipped if you changed tracked files yourself)
+  # 2) Update from GitHub (only fast-forwards). Your own edits to tracked files are set aside and put back
+  #    (--autostash); if one clashes with the update, git keeps it in "git stash list" instead of losing it.
   # "next build" rewrites apps/web/next-env.d.ts; that generated file must not count as your own edit,
   # or every update after the first build is skipped.
   & git checkout -- apps/web/next-env.d.ts 2>$null
   $before = (& git rev-parse HEAD 2>$null)
-  if ($before -and -not (& git status --porcelain --untracked-files=no)) {
-    & git pull --ff-only *> (Join-Path $Logs 'update.log')
+  if ($before) {
+    & git pull --ff-only --autostash *> (Join-Path $Logs 'update.log')
   }
   $head = (& git rev-parse HEAD 2>$null)
   $changed = $head -ne $before
