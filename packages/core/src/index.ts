@@ -11,3 +11,4 @@ export * from './eligibility.ts';
 export * from './fit.ts';
 export * from './inbox.ts';
 export * from './category.ts';
+export * from './curation.ts';
