@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { getSetting, openDb, type Db } from '@autopilot/db';
 import { loadRules, rejudge } from '../../worker/src/poller/filter.ts';
-import { checker, Fits, jobDetail, listJobs, setStatus, setTriage, undoStatus, type Sent } from './jobs.ts';
+import { checker, Curator, Fits, jobDetail, listJobs, setStatus, setTriage, undoStatus, type Sent } from './jobs.ts';
 
 const PORT = Number(process.env.DASHBOARD_PORT || 3001);
 const PUBLIC = new URL('../public/', import.meta.url);
@@ -42,7 +42,7 @@ async function readBody(req: IncomingMessage): Promise<any> {
   return JSON.parse(text);
 }
 
-export function createDashboard(db: Db, fits: Fits): Server {
+export function createDashboard(db: Db, fits: Fits, curator = new Curator(db)): Server {
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const json = (status: number, data: unknown) => send(req, res, status, 'application/json', JSON.stringify(data));
     if (!allowedHost(req.headers.host)) return json(403, { error: 'Open this page at http://localhost:' + PORT });
@@ -50,7 +50,7 @@ export function createDashboard(db: Db, fits: Fits): Server {
     const job = /^\/api\/jobs\/(\d+)$/.exec(pathname);
     if (req.method === 'GET') {
       if (FILES[pathname]) return send(req, res, 200, FILES[pathname][1], readFileSync(new URL(FILES[pathname][0], PUBLIC)));
-      if (pathname === '/api/jobs') return json(200, { fits: fits.known, jobs: listJobs(db, fits) });
+      if (pathname === '/api/jobs') return json(200, { fits: fits.known, jobs: listJobs(db, fits, curator) });
       if (pathname === '/api/checker') return json(200, checker(db));
       if (job) { const d = jobDetail(db, fits, Number(job[1])); return d ? json(200, d) : json(404, { error: 'No such job' }); }
       const track = /^\/resume\/(software|hardware|systems)$/.exec(pathname)?.[1];
@@ -78,7 +78,8 @@ export function createDashboard(db: Db, fits: Fits): Server {
 function main() {
   const db = openDb();
   const fits = new Fits(db);
-  const server = createDashboard(db, fits);
+  const curator = new Curator(db);
+  const server = createDashboard(db, fits, curator);
   server.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Something is already using port ${PORT}. The dashboard may already be open at http://localhost:${PORT}` : e.message); process.exit(1); });
   server.listen(PORT, '127.0.0.1', () => console.log(`Dashboard: http://localhost:${PORT}  (Ctrl+C to stop)`));
   let busy = false;
@@ -87,6 +88,7 @@ function main() {
     busy = true;
     try {
       if (first) await rejudge(db, loadRules(db)); // imported jobs follow the current rules even before the checker's first run
+      await curator.update();
       await fits.update();
     } catch (e: any) { console.error(`Scoring: ${e.message}`); } finally { busy = false; }
   };

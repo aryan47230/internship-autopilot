@@ -32,6 +32,7 @@ export function places(location) {
 
 /** Everything but the tab and the role type, so their counts can show what a click would give. */
 export function matches(j, f, now = new Date()) {
+  if (f.curated && !j.curated) return false;
   if (j.stage !== 'applied' && j.limited && !f.visa) return false;
   if (f.visa === 'offers' && j.visa !== 'offers') return false;
   if (f.place && !places(j.location).includes(f.place)) return false;

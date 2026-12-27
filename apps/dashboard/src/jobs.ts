@@ -1,7 +1,8 @@
 /** What the dashboard shows and changes. Reads the same database the job checker writes to. */
 import { buildCandidate, CATEGORY_LABELS, jobCategory, scoreFit, type Candidate, type FitResult, type Profile } from '@autopilot/core';
 import { getSetting, utc, type Db } from '@autopilot/db';
-import { trackOf } from '../../worker/src/poller/filter.ts';
+import { copiesOf, copyKey, dateBlockers, postingVerdict, type Dated, type Me, type Posting, type Verdict } from '../../worker/src/poller/curated.ts';
+import { loadRules, trackOf } from '../../worker/src/poller/filter.ts';
 
 /** Statuses you can set by hand. The ones before "submitted" belong to form filling and its approval step. */
 export const SENT = ['submitted', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
@@ -9,12 +10,17 @@ export type Sent = (typeof SENT)[number];
 /** Hidden only because of visa limits: the page can show these on request. */
 const VISA_LIMITS = ['no visa sponsorship', 'US citizens only'];
 const SENT_SQL = SENT.map((s) => `'${s}'`).join(',');
+/** Every job worth showing, as j: open matches, plus anything you saved, skipped or applied to. */
+const SHOWN = `((j.closed_at is null and (j.hidden_reason is null or j.hidden_reason in (${VISA_LIMITS.map(() => '?')})))
+  or j.id in (select job_id from triage) or j.id in (select job_id from applications where status in (${SENT_SQL})))`;
 
 export type Stage = 'new' | 'saved' | 'applied' | 'skipped';
 export interface JobRow {
   id: number; company: string; role: string; location: string | null; terms: string[]; url: string | null; platform: string;
   visa: string; limited: boolean; closed: boolean; posted: string | null; found: string; dayOnly: boolean;
   stage: Stage; status: string | null; appliedAt: string | null; alerted: boolean; category: string; track: string; fit: number | null;
+  /** Null while the posting is still being checked. */
+  curated: boolean | null; blockers: string[]; checks: string[];
 }
 
 const webUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
@@ -46,6 +52,58 @@ export class Fits {
   }
 }
 
+/** Your side of the curated rules: graduation month, GPA, visa needs and the summer you want. */
+export function meFrom(db: Db): Me {
+  const rules = loadRules(db);
+  const p = db.prepare('select education from profile where id = 1').get() as { education: string } | undefined;
+  const e = p ? JSON.parse(p.education)[0] ?? {} : {};
+  const month = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(String(e.grad_month ?? 'May').slice(0, 3).toLowerCase()) + 1;
+  const gpa = Number.parseFloat(String(e.gpa ?? ''));
+  return {
+    grad: rules.gradYear ? { year: rules.gradYear, month: month || 5 } : null, gpa: Number.isFinite(gpa) ? gpa : null,
+    needsSponsorship: p ? rules.who.needsSponsorship : true, targetYear: Math.min(...rules.prefs.terms.map((t) => Number(t.slice(-4)))),
+  };
+}
+
+/**
+ * "Specially curated". What a posting says is read once per change, in the background. Dates, copies and your
+ * applications are looked at on every request, so each scan shows up at once.
+ */
+export class Curator {
+  private seen = new Map<number, { print: string; verdict: Verdict }>();
+  private keys = new Map<string, string>();
+  private me: Me;
+  constructor(private db: Db) { this.me = meFrom(db); }
+  private key(j: Dated) { const raw = `${j.company}\n${j.role}`; let k = this.keys.get(raw); if (!k) this.keys.set(raw, k = copyKey(j.company, j.role)); return k; }
+  async update(): Promise<number> {
+    const me = meFrom(this.db);
+    if (JSON.stringify(me) !== JSON.stringify(this.me)) { this.me = me; this.seen.clear(); }
+    const rows = this.db.prepare(`select id, company || '|' || role || '|' || coalesce(location, '') || '|' || coalesce(length(description), 0) || '|' || sponsorship || '|' || coalesce(sponsorship_quote, '') || '|' || coalesce(hidden_reason, '') || '|' || coalesce(closed_at, '') as print
+      from jobs j where ${SHOWN}`).all(...VISA_LIMITS) as { id: number; print: string }[];
+    const todo = rows.filter((r) => this.seen.get(r.id)?.print !== r.print);
+    const one = this.db.prepare('select company, role, location, description, sponsorship, sponsorship_quote, hidden_reason, closed_at from jobs where id = ?');
+    for (const [i, r] of todo.entries()) {
+      const j = one.get(r.id) as Posting | undefined;
+      if (j) this.seen.set(r.id, { print: r.print, verdict: postingVerdict(j, this.me) });
+      if (i % 20 === 19) await new Promise((next) => setImmediate(next));
+    }
+    return todo.length;
+  }
+  /** Look up one posting's verdict against everything known right now. */
+  reader(now = new Date()): (id: number) => Pick<JobRow, 'curated' | 'blockers' | 'checks'> {
+    const all = this.db.prepare(`select j.id, j.company, j.role, j.posted_at, j.first_posted_at, j.found_at, a.status from jobs j left join applications a on a.job_id = j.id`).all() as (Dated & { status: string | null })[];
+    const copies = copiesOf(all, (j) => this.key(j)), byId = new Map(all.map((j) => [j.id, j]));
+    const applied = (j: { status: string | null }) => !!j.status && (SENT as readonly string[]).includes(j.status);
+    return (id) => {
+      const j = byId.get(id), v = this.seen.get(id)?.verdict;
+      if (!j || !v) return { curated: null, blockers: [], checks: [] };
+      const same = copies.get(this.key(j)) ?? [];
+      const blockers = [...dateBlockers(j, same, this.me.targetYear, now), ...v.blockers, ...(applied(j) ? ['You already applied'] : same.some(applied) ? ['You already applied to another copy of this job'] : [])];
+      return { curated: !blockers.length, blockers, checks: v.checks };
+    };
+  }
+}
+
 const stageOf = (status: string | null, triage: string | null): Stage =>
   status && (SENT as readonly string[]).includes(status) ? 'applied' : triage === 'saved' || triage === 'skipped' ? triage : 'new';
 
@@ -58,17 +116,18 @@ function kindOf(role: string) {
 }
 
 /** Every job worth showing: open matches, plus anything you saved, skipped or applied to. */
-export function listJobs(db: Db, fits: Pick<Fits, 'get'>): JobRow[] {
+export function listJobs(db: Db, fits: Pick<Fits, 'get'>, curator?: Curator): JobRow[] {
+  const verdict = curator?.reader();
   const rows = db.prepare(`select j.id, j.company, j.role, j.location, j.terms, j.apply_url, j.platform, j.sponsorship, j.hidden_reason, j.closed_at, j.posted_at, j.found_at,
       a.status, a.submitted_at, t.state, (n.job_id is not null) as alerted
     from jobs j left join applications a on a.job_id = j.id left join triage t on t.job_id = j.id left join alerts n on n.job_id = j.id
-    where (j.closed_at is null and (j.hidden_reason is null or j.hidden_reason in (${VISA_LIMITS.map(() => '?')}))) or t.job_id is not null or a.status in (${SENT_SQL})
+    where ${SHOWN}
     order by coalesce(j.posted_at, j.found_at) desc, j.id desc`).all(...VISA_LIMITS) as any[];
   return rows.map((r) => ({
     id: r.id, company: r.company, role: r.role, location: r.location, terms: list(r.terms), url: webUrl(r.apply_url), platform: r.platform,
     visa: r.sponsorship, limited: !!r.hidden_reason, closed: !!r.closed_at, posted: r.posted_at, found: r.found_at, dayOnly: !!r.posted_at?.endsWith(' 00:00:00'),
     stage: stageOf(r.status, r.state), status: r.status, appliedAt: r.submitted_at, alerted: !!r.alerted,
-    ...kindOf(r.role), fit: fits.get(r.id),
+    ...kindOf(r.role), fit: fits.get(r.id), ...(verdict?.(r.id) ?? { curated: null, blockers: [], checks: [] }),
   }));
 }
 

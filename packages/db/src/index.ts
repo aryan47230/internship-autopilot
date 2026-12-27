@@ -5,7 +5,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export type Db = Database.Database;
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+/** A repost moves posted_at forward, so the database itself keeps the earliest date it was ever given. */
+const FIRST_POSTED = `create trigger first_posted_insert after insert on jobs when new.posted_at is not null
+  begin update jobs set first_posted_at = min(new.posted_at, coalesce(new.first_posted_at, new.posted_at)) where id = new.id; end;
+  create trigger first_posted_update after update of posted_at on jobs when new.posted_at is not null
+  begin update jobs set first_posted_at = min(new.posted_at, coalesce(new.first_posted_at, new.posted_at), coalesce(old.posted_at, new.posted_at)) where id = new.id; end;`;
 /** What to run on a database made by an older version. MIGRATIONS[n] takes version n to n + 1. */
 const MIGRATIONS: Record<number, string> = {
   1: `create table triage (
@@ -13,6 +18,10 @@ const MIGRATIONS: Record<number, string> = {
     state text not null check (state in ('saved','skipped')),
     at text not null default current_timestamp
   );`,
+  2: `alter table jobs add column first_posted_at text;
+  alter table jobs add column page_read_at text;
+  update jobs set first_posted_at = posted_at;
+  ${FIRST_POSTED}`,
 };
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));

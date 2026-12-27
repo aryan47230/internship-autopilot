@@ -41,6 +41,8 @@ create table jobs (
   fit_score integer, hidden_reason text, closed_at text,
   posted_at text,                    -- when the employer published it, if the source says
   found_at text not null default current_timestamp,
+  first_posted_at text,              -- the earliest date any source gave; kept by the triggers below
+  page_read_at text,                 -- when the employer's own page was last read (sources without a feed)
   unique (platform, board, external_id)
 );
 create table job_sightings (
@@ -152,3 +154,9 @@ create table triage (
   state text not null check (state in ('saved','skipped')),
   at text not null default current_timestamp
 );
+
+-- A repost moves posted_at forward, so keep the earliest date ever given
+create trigger first_posted_insert after insert on jobs when new.posted_at is not null
+begin update jobs set first_posted_at = min(new.posted_at, coalesce(new.first_posted_at, new.posted_at)) where id = new.id; end;
+create trigger first_posted_update after update of posted_at on jobs when new.posted_at is not null
+begin update jobs set first_posted_at = min(new.posted_at, coalesce(new.first_posted_at, new.posted_at), coalesce(old.posted_at, new.posted_at)) where id = new.id; end;

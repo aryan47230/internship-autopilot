@@ -117,7 +117,7 @@ export function jobTerms(job: { role: string; season?: string | null; terms?: st
 }
 
 const GRAD_TITLE = /\b(ph\.?\s?d|doctoral|doctorate|master'?s|m\.?s\.?\s+(intern|student)|graduate (student|research|intern)|mba)\b/i;
-const UNDERGRAD = /\b(bachelor'?s?|b\.?s\.?(?![a-z])|b\.?a\.?(?![a-z])|b\.?eng|undergrad\w*|associate'?s|sophomore|junior|senior year|rising (junior|senior)|freshm[ae]n|college students?|pursuing a (four|4)[- ]year)\b/i;
+export const UNDERGRAD = /\b(bachelor'?s?|b\.?s\.?(?![a-z])|b\.?a\.?(?![a-z])|b\.?eng|undergrad\w*|associate'?s|sophomore|junior|senior year|rising (junior|senior)|freshm[ae]n|college students?|pursuing a (four|4)[- ]year)\b/i;
 const GRAD_REQ = /\b(currently (enrolled|pursuing)|pursuing|enrolled in|candidate for|working towards?)\b[^.\n]{0,60}\b(ph\.?\s?d|doctoral|doctorate|master'?s|m\.?s\.? (degree|program)|graduate (degree|program))\b/i;
 
 /**

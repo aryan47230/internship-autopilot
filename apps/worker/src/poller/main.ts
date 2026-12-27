@@ -13,6 +13,7 @@ import { crawlBoards } from './common-crawl.ts';
 import { loadRules, rejudge, type Track } from './filter.ts';
 import { Lane, sleep } from './http.ts';
 import { readLists } from './lists.ts';
+import { readPages } from './pages.ts';
 import { HOT_SECONDS, pollLoop, QUIET_SECONDS, type LoopStats } from './poll.ts';
 
 const LIST_MINUTES = 5;
@@ -61,6 +62,14 @@ async function run(db: Db, once: boolean) {
     try { await crawlBoards(db, log, last ? 1 : 3, stop); if (!stopping) setSetting(db, 'last_crawl', Date.now()); }
     catch (e: any) { log(`Common Crawl: ${e.message}. Trying again in an hour.`); }
   };
+  /** Workday and company pages have no feed, so read the new ones themselves: real date, description, still open. */
+  const pages = async () => {
+    while (!stopping) {
+      try { const r = await readPages(db, () => rules, { stop }); if (r.read) log(`Read ${r.read} job pages: ${r.described} descriptions, ${r.dated} employer dates, ${r.closed} closed`); }
+      catch (e: any) { log(`Job pages: ${e.message}`); }
+      for (let i = 0; i < 120 && !stopping; i++) await sleep(500);
+    }
+  };
   const every = async (ms: number, job: () => unknown) => {
     let next = Date.now() + ms;
     while (!stopping) { if (Date.now() >= next) { await job(); next = Date.now() + ms; } await sleep(500); }
@@ -72,7 +81,7 @@ async function run(db: Db, once: boolean) {
     if (once) await crawl();
     const started = utc();
     const loops = Promise.all((Object.keys(PACE) as BoardPlatform[]).map(async (p) => [p, await pollLoop(db, p, () => rules, new Lane(p, PACE[p]), { stop, once, onAlert: flush, log, workers: 6 })] as [string, LoopStats]));
-    if (!once) await Promise.all([loops, crawl(), known ? lists() : null, every(LIST_MINUTES * 60_000, lists), every(3_600_000, crawl), every(15_000, flush), every(60_000, refresh)]);
+    if (!once) await Promise.all([loops, crawl(), known ? lists() : null, every(LIST_MINUTES * 60_000, lists), every(3_600_000, crawl), every(15_000, flush), pages(), every(60_000, refresh)]);
     for (const [p, s] of await loops) log(`${p}: ${s.polls} checks, ${s.unchanged} unchanged, ${s.errors} errors, ${s.alerts} alerts, ${s.closed} jobs closed`);
     if (!getSetting(db, 'watching_since', '')) setSetting(db, 'watching_since', started);
     await flush();

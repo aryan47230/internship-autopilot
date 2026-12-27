@@ -17,6 +17,34 @@ import { htmlToText } from './ats-boards.ts';
 const UA = { 'user-agent': 'Mozilla/5.0 (compatible; internship-autopilot/0.1; personal job tracker)', accept: 'application/json, text/html;q=0.9' };
 const MAX = 20_000;
 
+/** "2026-12-05", "Dec 5, 2026", "5 Dec 2026" or "12/5/26" (US order) as YYYY-MM-DD. */
+export function isoDay(s: string): string | null {
+  const t = s.trim(), iso = t.match(/^(20\d\d)-(\d\d)-(\d\d)/);
+  const us = t.match(/^(\d{1,2})[/.](\d{1,2})[/.](20)?(\d\d)\b/);
+  const word = t.match(/^(?:[A-Za-z]{3,9},?\s+)?([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d\d)/) ?? t.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(20\d\d)/);
+  let y = 0, m = 0, d = 0;
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (us) { [y, m, d] = [2000 + Number(us[4]), Number(us[1]), Number(us[2])]; if (m > 12) [m, d] = [d, m]; }
+  else if (word) {
+    const [mon, day] = /^\d/.test(word[1]) ? [word[2], word[1]] : [word[1], word[2]];
+    [y, m, d] = [Number(word[3]), ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(mon.slice(0, 3).toLowerCase()) + 1, Number(day)];
+  }
+  const at = new Date(Date.UTC(y, m - 1, d));
+  return y && m && d && at.getUTCMonth() === m - 1 && at.getUTCDate() === d ? at.toISOString().slice(0, 10) : null;
+}
+
+/**
+ * The employer's own posting date from a job page: JSON-LD datePosted, SuccessFactors' date field, or a
+ * "Posting Start Date" label. The earliest wins, because reposts tend to refresh only some of them.
+ */
+export function datesFromHtml(html: string): string | null {
+  const found = [...html.matchAll(/"datePosted"\s*:\s*"([^"]+)"/gi)].map((m) => m[1]);
+  const text = (s: string) => htmlToText(s).replace(/\s+/g, ' ').trim();
+  for (const m of html.matchAll(/data-careersite-propertyid=["']date["'][^>]*>([\s\S]{0,300}?)<\/span>/gi)) found.push(text(m[1]));
+  for (const m of html.matchAll(/Posting Start Date\s*:?([\s\S]{0,300})/gi)) found.push(text(m[1]).replace(/^[^0-9A-Za-z]+/, ''));
+  return found.map(isoDay).filter((d): d is string => !!d).sort()[0] ?? null;
+}
+
 /** Where to read a posting's description, or null when the URL isn't a posting we know how to read. */
 export function jdSource(url: string): { kind: 'json' | 'html'; url: string; pick: (body: any) => string | null } | null {
   let u: URL;

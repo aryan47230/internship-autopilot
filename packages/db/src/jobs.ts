@@ -42,6 +42,9 @@ export function saveJob(db: Db, j: FoundJob, now = new Date()): { id: number; is
         .run(j.role, j.location ?? null, j.platform, j.board ?? null, j.external_id ?? null, j.description ?? null,
           j.sponsorship ?? 'unknown', j.sponsorship ?? 'unknown', j.sponsorship_quote ?? null, j.hidden_reason ?? null, j.posted_at ?? null, id);
     }
+    if (!isNew && j.source !== 'ats_direct' && j.posted_at) { // a list's date never replaces the employer's, but an earlier one shows a repost
+      db.prepare('update jobs set first_posted_at = min(?, coalesce(first_posted_at, ?)) where id = ?').run(j.posted_at, j.posted_at, id);
+    }
     db.prepare('insert into job_sightings (job_id, source, seen_at) values (?, ?, ?) on conflict do nothing').run(id, j.source, at);
     return { id, isNew };
   })();

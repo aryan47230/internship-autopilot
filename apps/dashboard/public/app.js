@@ -10,7 +10,7 @@ const FIELDS = ['q', 'place', 'posted', 'term', 'visa', 'sort'];
 const PAGE = 60;
 
 let jobs = [], byId = new Map(), etag = '', shown = [], limit = PAGE, open = null, checker = null, loaded = false, fitsKnown = false;
-const f = { tab: 'new', cats: [], q: '', place: '', posted: '', term: '', visa: '', sort: 'new' };
+const f = { tab: 'new', cats: [], q: '', place: '', posted: '', term: '', visa: '', sort: 'new', curated: false };
 
 // ---- Talking to the server
 async function load() {
@@ -36,6 +36,7 @@ function readUrl() {
   if (!SORTS[f.sort]) f.sort = 'new';
   f.tab = TABS.some(([t]) => t === p.get('tab')) ? p.get('tab') : 'new';
   f.cats = p.getAll('cat');
+  f.curated = p.get('curated') === '1';
   open = Number(p.get('job')) || null;
   return path === 'applications' ? 'applications' : 'jobs';
 }
@@ -44,6 +45,7 @@ function writeUrl(push = false) {
   if (f.tab !== 'new') p.set('tab', f.tab);
   for (const k of FIELDS) if (f[k] && !(k === 'sort' && f[k] === 'new')) p.set(k, f[k]);
   for (const c of f.cats) p.append('cat', c);
+  if (f.curated) p.set('curated', '1');
   if (open) p.set('job', open);
   const url = `#/jobs${String(p) ? `?${p}` : ''}`;
   if (url !== location.hash) history[push ? 'pushState' : 'replaceState'](null, '', url);
@@ -55,14 +57,19 @@ const fitTag = (j) => (j.fit == null ? '' : `<span class="fit ${j.fit >= 70 ? 'h
 const visaTag = (j) => (VISA[j.visa] ? badge(...VISA[j.visa]) : '');
 const inTab = (j) => (f.tab === 'all' ? true : f.tab === 'new' ? j.stage === 'new' && !j.closed : j.stage === f.tab);
 
+const lines = (l) => `<ul>${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+const opened = new Set(); // rows whose "Why not curated" list is open, so a refresh doesn't shut it
+const why = (j) => (j.blockers.length ? `<details class="whynot" data-why="${j.id}"${opened.has(j.id) ? ' open' : ''}><summary>Why not curated (${j.blockers.length})</summary>${lines([...j.blockers, ...j.checks])}</details>`
+  : j.checks.length ? `<p class="checks">${esc(j.checks.join('. '))}</p>` : '');
+
 function card(j) {
   const fresh = !j.dayOnly && Date.now() - posted(j) < 36e5;
-  return `<button class="job${j.id === open ? ' on' : ''}" data-id="${j.id}" ${j.id === open ? 'aria-current="true"' : ''}>
+  return `<div class="job${j.id === open ? ' on' : ''}"><button data-id="${j.id}" ${j.id === open ? 'aria-current="true"' : ''}>
     <span class="who"><span>${esc(j.company)}</span><time class="${fresh ? 'fresh' : ''}">${when(posted(j), new Date(), j.dayOnly)}</time></span>
     <strong>${esc(j.role)}</strong>
     <span class="where">${esc(j.location ?? 'Location not listed')}</span>
-    <span class="tags">${fitTag(j)}${badge('', j.category)}${visaTag(j)}${j.alerted ? badge('good', 'Alert sent') : ''}${j.closed ? badge('', 'Closed') : ''}${j.stage === 'applied' ? badge('good', STATUS[j.status]) : f.tab === 'all' && j.stage !== 'new' ? badge('', j.stage === 'saved' ? 'Saved' : 'Skipped') : ''}</span>
-  </button>`;
+    <span class="tags">${j.curated ? badge('star', '✨ Curated', 'New, open to undergraduates, and nothing found that rules you out') : ''}${fitTag(j)}${badge('', j.category)}${visaTag(j)}${j.alerted ? badge('good', 'Alert sent') : ''}${j.closed ? badge('', 'Closed') : ''}${j.stage === 'applied' ? badge('good', STATUS[j.status]) : f.tab === 'all' && j.stage !== 'new' ? badge('', j.stage === 'saved' ? 'Saved' : 'Skipped') : ''}</span>
+  </button>${why(j)}</div>`;
 }
 
 function options(id, first, counts, order) {
@@ -80,11 +87,13 @@ function drawJobs() {
   const here = base.filter(inTab), cats = tally(here, (j) => j.category);
   for (const c of f.cats) if (!cats.has(c)) cats.set(c, 0);
   $('chips').innerHTML = [...cats].sort((a, b) => b[1] - a[1]).map(([c, n]) => `<button data-cat="${esc(c)}" aria-pressed="${f.cats.includes(c)}">${esc(c)}<span>${n}</span></button>`).join('')
-    + (f.cats.length || f.q || f.place || f.posted || f.term || f.visa ? '<button class="clear" data-clear>Clear filters</button>' : '');
-  const pool = jobs.filter((j) => inTab(j) && matches(j, { visa: f.visa }, now));
+    + (f.cats.length || f.q || f.place || f.posted || f.term || f.visa || f.curated ? '<button class="clear" data-clear>Clear filters</button>' : '');
+  const pool = jobs.filter((j) => inTab(j) && matches(j, { visa: f.visa, curated: f.curated }, now));
   options('place', 'Anywhere in the US', tally(pool, (j) => places(j.location)));
   options('term', 'Any term', tally(pool, (j) => j.terms));
   for (const k of FIELDS) if ($(k).value !== f[k] && document.activeElement !== $(k)) $(k).value = f[k];
+  $('curated').checked = f.curated;
+  $('curated-n').textContent = jobs.filter((j) => j.curated && inTab(j) && inCats(j) && matches(j, { ...f, curated: false }, now)).length;
   $('sort').querySelector('[value=fit]').disabled = !fitsKnown;
 
   shown = here.filter(inCats).sort(SORTS[f.sort]);
@@ -98,7 +107,7 @@ function drawJobs() {
     html += card(j);
   }
   if (shown.length > limit) html += `<button class="more" data-more>Show ${Math.min(PAGE, shown.length - limit)} more</button>`;
-  if (loaded && !shown.length) html = `<div class="empty"><strong>${f.tab === 'saved' ? 'Nothing saved yet' : f.tab === 'applied' ? 'No applications here' : 'No jobs here'}</strong><p>${f.tab === 'saved' ? 'Press Save on a job to keep it for later.' : 'Try another tab, or clear your filters.'}</p></div>`;
+  if (loaded && !shown.length) html = `<div class="empty"><strong>${f.tab === 'saved' ? 'Nothing saved yet' : f.tab === 'applied' ? 'No applications here' : f.curated ? 'No curated jobs right now' : 'No jobs here'}</strong><p>${f.tab === 'saved' ? 'Press Save on a job to keep it for later.' : f.curated ? 'New ones show up here after each scan. Clear the checkbox to see everything, with the reasons.' : 'Try another tab, or clear your filters.'}</p></div>`;
   if ($('list').innerHTML !== html) $('list').innerHTML = html;
   $('nav-count').textContent = jobs.filter((j) => j.stage === 'applied').length || '';
 }
@@ -121,7 +130,8 @@ async function drawDetail(focus = false) {
     <p class="who">${esc(j.company)}</p><h1>${esc(j.role)}</h1>
     <p class="facts">${[j.location ?? 'Location not listed', j.terms.join(', '), `Posted ${when(posted(j), new Date(), j.dayOnly)}`, SYSTEM[j.platform]].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</p>
     <div class="actions">${actions(j)}</div>
-    <p class="resume">${ready ? `Use your <a href="/resume/${j.track}" target="_blank">${j.track} resume</a>.` : `Best with a ${esc(j.track)} resume. You haven’t added one to v2 yet.`}</p>`;
+    <p class="resume">${ready ? `Use your <a href="/resume/${j.track}" target="_blank">${j.track} resume</a>.` : `Best with a ${esc(j.track)} resume. You haven’t added one to v2 yet.`}</p>
+    ${j.curated ? `<section class="cur yes"><h3>✨ Specially curated</h3><p>New, open to undergraduates, and nothing in the posting rules you out.</p>${j.checks.length ? lines(j.checks) : ''}</section>` : j.blockers.length ? `<section class="cur"><h3>Why not curated</h3>${lines([...j.blockers, ...j.checks])}</section>` : ''}`;
   if (box.dataset.id !== String(j.id)) { box.dataset.id = j.id; box.scrollTop = 0; box.innerHTML = `${head}<div id="more"><p class="muted">Loading the details…</p></div>`; }
   else { const more = $('more')?.innerHTML ?? ''; box.innerHTML = `${head}<div id="more">${more}</div>`; }
   if (focus) box.focus({ preventScroll: true });
@@ -210,10 +220,12 @@ const refilter = () => { limit = PAGE; writeUrl(); drawJobs(); $('list').parentE
 $('tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { f.tab = b.dataset.tab; open = null; refilter(); drawDetail(); } };
 $('chips').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if ('clear' in b.dataset) { Object.assign(f, { cats: [], q: '', place: '', posted: '', term: '', visa: '' }); for (const k of FIELDS) $(k).value = f[k]; }
+  if ('clear' in b.dataset) { Object.assign(f, { cats: [], q: '', place: '', posted: '', term: '', visa: '', curated: false }); for (const k of FIELDS) $(k).value = f[k]; }
   else f.cats = f.cats.includes(b.dataset.cat) ? f.cats.filter((c) => c !== b.dataset.cat) : [...f.cats, b.dataset.cat];
   refilter();
 };
+$('curated').onchange = () => { f.curated = $('curated').checked; refilter(); };
+$('list').addEventListener('toggle', (e) => { const id = Number(e.target.dataset?.why); if (id) opened[e.target.open ? 'add' : 'delete'](id); }, true);
 for (const k of FIELDS) $(k).addEventListener(k === 'q' ? 'input' : 'change', () => { f[k] = $(k).value.trim(); refilter(); });
 $('list').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) pick(Number(b.dataset.id), { focus: true }); else if (e.target.closest('[data-more]')) { limit += PAGE; drawJobs(); } };
 $('detail').onclick = (e) => { const b = e.target.closest('[data-do]'); if (b) decide(open, b.dataset.do); else if (e.target.closest('[data-back]')) { const id = open; open = null; writeUrl(); drawJobs(); drawDetail(); document.querySelector(`[data-id="${id}"]`)?.focus(); } };
