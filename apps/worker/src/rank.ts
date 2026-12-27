@@ -8,7 +8,7 @@
  *  3. Category (packages/core/src/category.ts): Hardware, Embedded, Robotics, AI/ML, Software, ...
  *     and category_match, how well that category suits your profile (also part of "Best match").
  *  4. "Specially curated" (packages/core/src/curation.ts): new, not a repost, open to undergrads, no
- *     visa / citizenship / export-control limit, no form knockout, no other roadblock. curateJobs().
+ *     visa / citizenship / export-control limit, no other roadblock. curateJobs().
  */
 import {
   buildCandidate, categoryAffinity, categoryInterestFrom, categoryMatch, checkEligibility, jobCategory, db, DEFAULT_FIT_WEIGHTS, DEFAULT_PREFS, fitWeightsFrom, prefsFrom, scoreFit,

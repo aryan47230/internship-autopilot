@@ -40,8 +40,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
   // (and shared across copies of the same posting) by the ranker, and US-citizen / clearance-only roles.
   const hideNoSponsor = one(sp.sponsor) === 'hide';
   // ?curated=1: "Specially curated" (core/curation.ts): first posted in the last 7 days (reposts traced to the
-  // first copy), open to undergrads, no visa / citizenship / export-control limit, no sponsorship knockout
-  // question on the form, no graduation-window or GPA mismatch, in the US, open, not applied yet.
+  // first copy), open to undergrads, no visa / citizenship / export-control limit, no graduation-window or GPA mismatch, in the US, open, not applied yet.
   const curatedOnly = one(sp.curated) === '1';
 
   const where: string[] = ['j.source_tier = any($1)'];
@@ -106,7 +105,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
                     {repostOf(j) && <span className="text-amber-700 dark:text-amber-400" title="Another copy of this posting (or the employer's own site) shows an earlier date"> · repost, first posted {shortDate(j.original_posted_at)}</span>}</div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {j.curated && <span className="badge bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300"
-                      title="New (not a repost), open to undergrads, no visa / citizenship / export-control limit, no sponsorship knockout question, no other roadblock found">✨ Specially curated</span>}
+                      title="New (not a repost), open to undergrads, no visa / citizenship / export-control limit, no other roadblock found">✨ Specially curated</span>}
                     {j.job_category && <span className="badge bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
                       title={j.category_match != null ? `${j.category_match}% match between this category and your profile` : undefined}>{CATEGORY_LABELS[j.job_category as Category] ?? j.job_category}</span>}
                     {(j.terms ?? []).length > 0 && <span className="pill">{j.terms.join(' / ')}</span>}
@@ -171,7 +170,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<SP>
             <fieldset className="space-y-1"><legend className="mb-1 text-xs text-zinc-500">Source quality</legend>
               <div className="flex flex-wrap gap-x-3 gap-y-1">{[1, 2, 3, 4].map((t) => (<label key={t} className="flex items-center gap-1.5"><input type="checkbox" name="tier" value={t} defaultChecked={tiers.includes(t)} />{TIER_BADGE[t].label}</label>))}</div></fieldset>
             <div className="flex flex-wrap gap-x-4 gap-y-1 sm:col-span-2 lg:col-span-4">
-              <label className="flex items-center gap-1.5 font-medium" title="Only jobs first posted in the last 7 days (reposts traced back to the first copy) that are open to undergrads, have no visa / US-citizen / clearance / export-control limit, don't ask about future sponsorship on the form, have no graduation-date or GPA mismatch, are in the US and you haven't applied to"><input type="checkbox" name="curated" value="1" defaultChecked={curatedOnly} />✨ Specially curated</label>
+              <label className="flex items-center gap-1.5 font-medium" title="Only jobs first posted in the last 7 days (reposts traced back to the first copy) that are open to undergrads, have no visa / US-citizen / clearance / export-control limit, have no graduation-date or GPA mismatch, are in the US and you haven't applied to"><input type="checkbox" name="curated" value="1" defaultChecked={curatedOnly} />✨ Specially curated</label>
               <label className="flex items-center gap-1.5"><input type="checkbox" name="direct" value="1" defaultChecked={one(sp.direct) === '1'} />Direct company link only</label>
               <label className="flex items-center gap-1.5"><input type="checkbox" name="closed" value="1" defaultChecked={one(sp.closed) === '1'} />Include closed</label>
               <label className="flex items-center gap-1.5" title="Roles your search settings hide: outside ECE/CS/DS, wrong term, Master's/PhD only, ..."><input type="checkbox" name="hidden" value="1" defaultChecked={one(sp.hidden) === '1'} />Include filtered out</label>
