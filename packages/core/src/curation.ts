@@ -9,9 +9,7 @@
  *     A title still naming last year ("US 2026 Hardware Intern" for a 2027 search) is a stale repost too.
  *  2. Open to undergrads: not Master's/PhD-only, not a "graduate intern", not "senior PhD students".
  *  3. Work authorization: no "won't sponsor", no US-citizen / green card / clearance / ITAR / "U.S. person"
- *     requirement, not a defense or export-controlled employer, and (when you need sponsorship later) the
- *     application form does not ask "Will you require sponsorship now or in the future?" (a knockout question
- *     that rejected applications automatically at Yazaki and SPX even though the postings never mentioned it).
+ *     requirement, and not a defense or export-controlled employer.
  *  4. Other roadblocks we have hit: a graduation window that excludes your graduation date ("graduating
  *     between June and December 2027"), a GPA minimum above yours, a location outside the US, closed postings,
  *     and anything your search filters already hide (term, field).
@@ -124,14 +122,6 @@ export const EXPORT_CONTROLLED_EMPLOYERS = [
 ];
 const EXPORT_TEXT = /\b(itar|ear[- ]controlled|export[- ]control(led|s)?|u\.?\s?s\.?\s+persons?\b|communications intelligence|comint|sigint)\b/i;
 
-/** The application form asks whether you'll need sponsorship later: auto-rejection risk for F-1 students. */
-export function futureSponsorQuestion(meta: PostingMeta | null | undefined): string | null {
-  for (const q of meta?.questions ?? []) {
-    if (/sponsor/i.test(q) && /(future|any time|at any point|now or|will you (now|ever)|ever require)/i.test(q)) return q;
-  }
-  return null;
-}
-
 // ---------- 4. other roadblocks ----------
 const MONTH = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`;
 const WHEN = String.raw`(?:${MONTH}\s*,?\s*|(spring|summer|fall|autumn|winter)\s+)?(20\d{2})`;
@@ -212,8 +202,6 @@ export function curate(job: CurationJob, me: CurationProfile, opts: CurationOpti
   const co = (job.company ?? '').toLowerCase();
   const defense = EXPORT_CONTROLLED_EMPLOYERS.find((d) => new RegExp(`\\b${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(co));
   if (me.citizen !== true && (defense || EXPORT_TEXT.test(jd))) blockers.push('export-controlled / defense work');
-  const q = me.needsSponsorship ? futureSponsorQuestion(job.posting_meta) : null;
-  if (q) blockers.push('form asks about future sponsorship (auto-reject risk)');
 
   // 4. Other roadblocks
   const win = graduationWindow(jd);

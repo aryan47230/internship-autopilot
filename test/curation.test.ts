@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { curate, curationProfile, earlierSightings, futureSponsorQuestion, gpaMinimum, graduationWindow, outsideUS, staleTitleYear, type CurationJob } from '@autopilot/core';
+import { curate, curationProfile, earlierSightings, gpaMinimum, graduationWindow, outsideUS, staleTitleYear, type CurationJob } from '@autopilot/core';
 import { parseLooseDate, postingMetaFromHtml, postingMetaSource } from '../apps/worker/src/ingest/posting-dates.ts';
 
 const now = new Date('2026-12-27T15:00:00Z');
@@ -58,14 +58,6 @@ describe('Specially curated', () => {
     expect(curate({ ...base, jd_text: 'This position requires access to ITAR-controlled information.' }, me, opts).blockers).toContain('export-controlled / defense work');
     // A citizen with no sponsorship need sees none of these
     expect(curate({ ...base, jd_text: 'No sponsorship available.', citizenship_required: true }, { ...me, needsSponsorship: false, citizen: true }, opts).curated).toBe(true);
-  });
-
-  it('blocks the form\'s future-sponsorship knockout (Yazaki, SPX)', () => {
-    const q = 'Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?';
-    expect(futureSponsorQuestion({ questions: ['LinkedIn Profile', q] })).toBe(q);
-    expect(futureSponsorQuestion({ questions: ['Are you legally authorized to work in the US?'] })).toBeNull();
-    expect(curate({ ...base, posting_meta: { posted_at: '2026-12-23', questions: [q] } }, me, opts).blockers)
-      .toContain('form asks about future sponsorship (auto-reject risk)');
   });
 
   it('checks graduation windows and GPA minimums against the profile', () => {
