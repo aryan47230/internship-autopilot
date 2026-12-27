@@ -7,13 +7,15 @@ const FILL = 'You will join a friendly team for twelve weeks and present your wo
 
 describe('jobs in your fields', () => {
   it.each(['Software Engineer Intern', 'AI Intern', 'Machine Learning Engineer Intern', 'Robotics Intern', 'Intern, Robot Hardware', 'FPGA Engineer Intern', 'ASIC Design Verification Intern', 'Silicon Engineering Intern', 'RISC-V CPU Intern', 'SoC Intern',
-    'Firmware Intern', 'QA Engineer Intern', 'Quality Assurance Intern', 'Data Science Intern', 'Data Engineer Intern', 'Data Analyst Intern', 'Medical Imaging Software Engineer Intern', 'AI Intern, IT Health Digital Solutions', 'Electronics Design Engineer Intern', 'Web Design/Development Intern'])('keeps %s', (t) => { expect(inMyFields(t)).toBe(true); });
-  it.each(['CT Technologist Intern', 'Imaging Intern', 'Radiology Student', 'Nursing Intern', 'Mechanical Engineering Intern', 'Manufacturing Engineering Intern', 'Facilities Engineering Intern', 'GIS Technical Assistant Intern', 'Cybersecurity Intern', 'IT Intern', 'Quantitative Research Intern',
-    'Procurement Analytics Intern', 'AI Creator Operations Intern', 'Data Center Technician Intern', 'SOC Analyst Intern'])('drops %s', (t) => { expect(inMyFields(t, FILL)).toBe(false); });
+    'Firmware Intern', 'QA Engineer Intern', 'Quality Assurance Intern', 'Data Science Intern', 'Data Engineer Intern', 'Data Analyst Intern', 'Medical Imaging Software Engineer Intern', 'AI Intern, IT Health Digital Solutions', 'Electronics Design Engineer Intern', 'Web Design/Development Intern', 'IT Intern', 'Information Technology Intern', 'Cybersecurity Intern', 'Security Engineer Intern', 'SOC Analyst Intern', 'Quantitative Research Intern', 'Quant Trader Intern'])('keeps %s', (t) => { expect(inMyFields(t)).toBe(true); });
+  it.each(['CT Technologist Intern', 'Imaging Intern', 'Radiology Student', 'Nursing Intern', 'Mechanical Engineering Intern', 'Manufacturing Engineering Intern', 'Facilities Engineering Intern', 'GIS Technical Assistant Intern', 'Program Operations Intern, Global Security', 'Brand Protection & Security Intelligence Intern',
+    'Procurement Analytics Intern', 'AI Creator Operations Intern', 'Data Center Technician Intern'])('drops %s', (t) => { expect(inMyFields(t, FILL)).toBe(false); });
   it('settles a vague title by its description, and waits when there is none', () => {
     expect(inMyFields('Engineering Intern')).toBeNull();
     expect(inMyFields('Engineering Intern', `${FILL} Build software engineering tools in Python with Git.`)).toBe(true);
     expect(inMyFields('Engineering Intern', `${FILL} Python is a plus. Inspect pumps and valves.`)).toBe(false);
+    expect(inMyFields('Security Intern', `${FILL} Patrol the campus and check badges.`)).toBe(false);
+    expect(inMyFields('Security Intern', `${FILL} Triage SIEM alerts, script in Python, tune firewalls.`)).toBe(true);
     expect(inMyFields('Electrical Engineering Intern', `${FILL} Lay out PCBs in Altium.`)).toBe(true);
     expect(inMyFields('Electrical Engineering Intern', `${FILL} Size cables for substations.`)).toBe(false);
   });
