@@ -15,6 +15,7 @@ import { dryRun, submit } from './apply/engine.ts';
 import { launchBrowser } from './browser.ts';
 import { ingestBoards, ingestGithub, ingestSimplify, manualAdd } from './ingest/index.ts';
 import { fillMissingJds } from './ingest/jd-fetch.ts';
+import { refreshPostingMeta } from './ingest/posting-dates.ts';
 import { packetModelFromEnv } from './packet/generate.ts';
 import { buildPacket, onShortlisted } from './pipeline.ts';
 import { rescoreJobs } from './rank.ts';
@@ -70,6 +71,8 @@ async function ingestAll() {
   log('rank', JSON.stringify(await rescoreJobs()));
   log('jds', JSON.stringify(await fillMissingJds()));
   log('boards', JSON.stringify(await ingestBoards()));
+  // The lists date a job by when they added it; the employer's own system knows when it really went up.
+  log('posting dates', JSON.stringify(await refreshPostingMeta()));
   log('rank', JSON.stringify(await rescoreJobs()));
 }
 

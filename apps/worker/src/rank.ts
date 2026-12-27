@@ -7,10 +7,12 @@
  *     profile_fit (0-100) feeds the "Best match" sort; fit_breakdown shows why on the Jobs page.
  *  3. Category (packages/core/src/category.ts): Hardware, Embedded, Robotics, AI/ML, Software, ...
  *     and category_match, how well that category suits your profile (also part of "Best match").
+ *  4. "Specially curated" (packages/core/src/curation.ts): new, not a repost, open to undergrads, no
+ *     visa / citizenship / export-control limit, no form knockout, no other roadblock. curateJobs().
  */
 import {
   buildCandidate, categoryAffinity, categoryInterestFrom, categoryMatch, checkEligibility, jobCategory, db, DEFAULT_FIT_WEIGHTS, DEFAULT_PREFS, fitWeightsFrom, prefsFrom, scoreFit,
-  shareSponsorship, sponsorshipSignals,
+  shareSponsorship, sponsorshipSignals, curate, curationProfile, earlierSightings,
   type Category, type FitResult, type FitWeights, type Profile, type SearchPrefs,
 } from '@autopilot/core';
 import { loadCompiler } from './packet/latex-resume.ts';
@@ -86,5 +88,46 @@ export async function rescoreJobs() {
         where j.id = u.id`,
       [sl(cols.id), sl(cols.h), sl(cols.f), sl(cols.fl), sl(cols.b), sl(cols.ns), sl(cols.ci), sl(cols.cat), sl(cols.cm)]);
   }
-  return { scored: rows.length, hidden: cols.h.filter(Boolean).length, usedPortfolio: !!compiler, usedResume: (ctx.resumeTexts?.length ?? 0) > 0 };
+  const curated = await curateJobs(ctx);
+  return { scored: rows.length, hidden: cols.h.filter(Boolean).length, curated, usedPortfolio: !!compiler, usedResume: (ctx.resumeTexts?.length ?? 0) > 0 };
+}
+
+const APPLIED = `('submitting','submitted','heard_back','oa','interviewing','offer','rejected','ghosted','withdrawn')`;
+
+/**
+ * Mark the "Specially curated" jobs. Runs over every row seen in the last 120 days, closed ones too,
+ * so a re-listed posting is matched to the copy that went up first.
+ */
+export async function curateJobs(ctx?: ScoreContext, now = new Date()): Promise<number> {
+  const c = ctx ?? (await loadScoreContext()).ctx;
+  const me = curationProfile(c.profile);
+  const years = (c.prefs?.terms ?? DEFAULT_PREFS.terms).map((t) => Number(t.slice(-4))).filter(Boolean);
+  const targetYear = years.length ? Math.min(...years) : undefined;
+  const { rows } = await db().query(
+    `select j.id, j.company, j.role, j.location, j.season, j.terms, j.degrees, j.jd_text, j.no_sponsorship, j.citizenship_required,
+            j.is_closed, j.filter_reason, j.hidden_reason, j.first_seen_anywhere, j.date_posted, j.posting_meta,
+            exists (select 1 from applications a where a.job_id = j.id and (a.submitted_at is not null or a.status in ${APPLIED})) as applied
+       from jobs j
+      where j.first_seen_anywhere > now() - interval '120 days' or j.date_posted > now() - interval '120 days'`);
+  const earlier = earlierSightings(rows);
+  const cols = { id: [] as string[], ok: [] as boolean[], bl: [] as string[], nt: [] as string[], at: [] as (string | null)[] };
+  rows.forEach((r, i) => {
+    const res = curate(r, me, { now, targetYear, earlierSighting: earlier[i] });
+    if (r.applied) { res.blockers.push('already applied'); res.curated = false; }
+    cols.id.push(r.id); cols.ok.push(res.curated); cols.bl.push(JSON.stringify(res.blockers)); cols.nt.push(JSON.stringify(res.notes));
+    cols.at.push(res.originalPostedAt?.toISOString() ?? null);
+  });
+  for (let k = 0; k < cols.id.length; k += 1000) {
+    const sl = <T,>(a: T[]) => a.slice(k, k + 1000);
+    await db().query(
+      `update jobs j set curated = u.ok, original_posted_at = u.at,
+              curated_blockers = array(select jsonb_array_elements_text(u.bl::jsonb)),
+              curated_notes = array(select jsonb_array_elements_text(u.nt::jsonb))
+         from unnest($1::uuid[], $2::bool[], $3::text[], $4::text[], $5::timestamptz[]) as u(id, ok, bl, nt, at)
+        where j.id = u.id`,
+      [sl(cols.id), sl(cols.ok), sl(cols.bl), sl(cols.nt), sl(cols.at)]);
+  }
+  // Rows older than the window can't be new: clear any stale mark.
+  await db().query(`update jobs set curated = false where curated and not (id = any($1::uuid[]))`, [cols.id]);
+  return cols.ok.filter(Boolean).length;
 }
