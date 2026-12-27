@@ -23,7 +23,7 @@ describe('filter', () => {
     expect(v({ location: 'London; New York' })).toBeNull();
     expect(v({ role: 'Firmware Intern, Summer 2026' })).toBe('for 2026');
     expect(v({ role: 'Firmware Intern, Spring 2027' })).toBe('term: Spring 2027');
-    expect(v({ role: 'Marketing Intern' })).toMatch(/ECE/);
+    expect(v({ role: 'Marketing Intern' })).toMatch(/ECE|your fields/);
     expect(v({ description: 'We are unable to sponsor visas for this role.' })).toBe('no visa sponsorship');
     expect(v({ description: 'U.S. citizenship is required.' })).toBe('US citizens only');
     expect(v({ description: 'Must be graduating between December 2026 and June 2027.' })).toMatch(/graduation/);
@@ -31,7 +31,7 @@ describe('filter', () => {
   });
   it('drops roles that only sound technical, and German-style titles', () => {
     const v = (role: string, location: string | null = 'Austin, TX') => judge({ role, location }, rules).hidden;
-    for (const r of ['Financial Planning Intern', 'Architectural Intern', 'Democracy, Speech & Technology Internship']) expect(v(r), r).toMatch(/ECE/);
+    for (const r of ['Financial Planning Intern', 'Architectural Intern', 'Democracy, Speech & Technology Internship']) expect(v(r), r).toMatch(/ECE|your fields/);
     for (const r of ['Software Engineer Intern, Financial Data', 'Computer Architecture Intern', 'Motion Planning Intern']) expect(v(r), r).toBeNull();
     expect(v('Engineering Intern (f/m/d)', null)).toBe('outside the US');
   });

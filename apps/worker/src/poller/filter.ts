@@ -1,5 +1,6 @@
 /** Which jobs are worth an alert. Everything here is a plain rule, so a decision takes no time and costs nothing. */
 import { checkEligibility, classifyRole, prefsFrom, sponsorshipSignals, type SearchPrefs } from '@autopilot/core';
+import { inMyFields, OTHER_FIELD } from './fields.ts';
 import { getSetting, type Db, type Sponsorship } from '@autopilot/db';
 
 const INTERN = /\b(interns?|internships?|co-?ops?)\b/i;
@@ -100,19 +101,20 @@ export function judge(c: Candidate, r: Rules): Verdict {
     : named.length && !named.some((y) => years.includes(y)) ? `for ${named.join(', ')}`
       : r.usOnly && (!couldBeInUS(c.location) || (GERMAN_TITLE.test(c.role) && !US.test(notDelaware(c.location ?? '')))) ? 'outside the US'
         : NOT_TECHNICAL.test(c.role) && !TECHNICAL.test(c.role) ? 'not an ECE/CS role'
+          : inMyFields(c.role, c.description) === false ? OTHER_FIELD
           : e.hidden ?? (grad && r.gradYear && (r.gradYear < grad.min || r.gradYear > grad.max) ? 'asks for a different graduation year' : null);
   return { hidden, terms: e.terms, track: trackOf(c.role), sponsorship, quote: sig.quote ?? null };
 }
 
-/** Apply the rules to open jobs saved earlier (such as imported ones). Only ever hides: a reason already there stays. */
+/** Apply the rules to open jobs saved earlier (such as imported ones). A reason already there stays, except the field rule's own. */
 export async function rejudge(db: Db, r: Rules): Promise<number> {
-  const jobs = db.prepare(`select id, role, location, description, terms, sponsorship from jobs where closed_at is null and hidden_reason is null`)
-    .all() as { id: number; role: string; location: string | null; description: string | null; terms: string | null; sponsorship: Sponsorship }[];
+  const jobs = db.prepare(`select id, role, location, description, terms, sponsorship, hidden_reason from jobs where closed_at is null and (hidden_reason is null or hidden_reason = ?)`)
+    .all(OTHER_FIELD) as { id: number; role: string; location: string | null; description: string | null; terms: string | null; sponsorship: Sponsorship; hidden_reason: string | null }[];
   const hide = db.prepare('update jobs set hidden_reason = ? where id = ?');
   let hidden = 0;
   for (const [i, j] of jobs.entries()) {
     const v = judge({ ...j, meta: 'intern', terms: j.terms ? JSON.parse(j.terms) : null, no_sponsorship: j.sponsorship === 'refuses', citizenship_required: j.sponsorship === 'citizens_only' || j.sponsorship === 'clearance' }, r);
-    if (v.hidden) hidden += hide.run(v.hidden, j.id).changes;
+    if (v.hidden !== j.hidden_reason) { hide.run(v.hidden, j.id); if (v.hidden) hidden++; }
     if (i % 50 === 49) await new Promise((next) => setImmediate(next)); // let polling carry on
   }
   return hidden;
