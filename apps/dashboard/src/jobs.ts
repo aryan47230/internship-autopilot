@@ -1,14 +1,13 @@
 /** What the dashboard shows and changes. Reads the same database the job checker writes to. */
 import { buildCandidate, CATEGORY_LABELS, jobCategory, scoreFit, type Candidate, type FitResult, type Profile } from '@autopilot/core';
 import { getSetting, utc, type Db } from '@autopilot/db';
-import { copiesOf, copyKey, dateBlockers, postingVerdict, type Dated, type Me, type Posting, type Verdict } from '../../worker/src/poller/curated.ts';
+import { copiesOf, copyKey, dateBlockers, postingVerdict, UNREAD, type Dated, type Me, type Posting, type Verdict } from '../../worker/src/poller/curated.ts';
 import { loadRules, trackOf } from '../../worker/src/poller/filter.ts';
+import { limitedCompanies, VISA_REASONS as VISA_LIMITS } from '../../worker/src/poller/visa.ts';
 
 /** Statuses you can set by hand. The ones before "submitted" belong to form filling and its approval step. */
 export const SENT = ['submitted', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
 export type Sent = (typeof SENT)[number];
-/** Hidden only because of visa limits: the page can show these on request. */
-const VISA_LIMITS = ['no visa sponsorship', 'US citizens only'];
 const SENT_SQL = SENT.map((s) => `'${s}'`).join(',');
 /** Every job worth showing, as j: open matches, plus anything you saved, skipped or applied to. */
 const SHOWN = `((j.closed_at is null and (j.hidden_reason is null or j.hidden_reason in (${VISA_LIMITS.map(() => '?')})))
@@ -21,6 +20,8 @@ export interface JobRow {
   stage: Stage; status: string | null; appliedAt: string | null; alerted: boolean; category: string; track: string; fit: number | null;
   /** Null while the posting is still being checked. */
   curated: boolean | null; blockers: string[]; checks: string[];
+  /** Its description couldn't be read, so nobody knows yet whether it has visa limits. */
+  unread: boolean;
 }
 
 const webUrl = (u: string) => (/^https?:\/\//i.test(u) ? u : null);
@@ -90,16 +91,17 @@ export class Curator {
     return todo.length;
   }
   /** Look up one posting's verdict against everything known right now. */
-  reader(now = new Date()): (id: number) => Pick<JobRow, 'curated' | 'blockers' | 'checks'> {
-    const all = this.db.prepare(`select j.id, j.company, j.role, j.posted_at, j.first_posted_at, j.found_at, a.status from jobs j left join applications a on a.job_id = j.id`).all() as (Dated & { status: string | null })[];
+  reader(now = new Date()): (id: number) => Pick<JobRow, 'curated' | 'blockers' | 'checks' | 'unread'> {
+    const limited = this.me.needsSponsorship ? limitedCompanies(this.db) : new Map<string, string>();
+    const all = this.db.prepare(`select j.id, j.company, j.role, j.posted_at, j.first_posted_at, j.found_at, j.sponsorship, j.hidden_reason, a.status from jobs j left join applications a on a.job_id = j.id`).all() as (Dated & { status: string | null; sponsorship: string; hidden_reason: string | null })[];
     const copies = copiesOf(all, (j) => this.key(j)), byId = new Map(all.map((j) => [j.id, j]));
     const applied = (j: { status: string | null }) => !!j.status && (SENT as readonly string[]).includes(j.status);
     return (id) => {
       const j = byId.get(id), v = this.seen.get(id)?.verdict;
-      if (!j || !v) return { curated: null, blockers: [], checks: [] };
+      if (!j || !v) return { curated: null, blockers: [], checks: [], unread: false };
       const same = copies.get(this.key(j)) ?? [];
-      const blockers = [...dateBlockers(j, same, this.me.targetYear, now), ...v.blockers, ...(applied(j) ? ['You already applied'] : same.some(applied) ? ['You already applied to another copy of this job'] : [])];
-      return { curated: !blockers.length, blockers, checks: v.checks };
+      const blockers = [...dateBlockers(j, same, this.me.targetYear, now), ...v.blockers, ...(limited.has(j.company) && j.sponsorship === 'unknown' && !VISA_LIMITS.includes(j.hidden_reason ?? '') ? [limited.get(j.company)!] : []), ...(applied(j) ? ['You already applied'] : same.some(applied) ? ['You already applied to another copy of this job'] : [])];
+      return { curated: !blockers.length, blockers, checks: v.checks, unread: this.me.needsSponsorship && v.blockers.includes(UNREAD) };
     };
   }
 }
@@ -127,7 +129,7 @@ export function listJobs(db: Db, fits: Pick<Fits, 'get'>, curator?: Curator): Jo
     id: r.id, company: r.company, role: r.role, location: r.location, terms: list(r.terms), url: webUrl(r.apply_url), platform: r.platform,
     visa: r.sponsorship, limited: !!r.hidden_reason, closed: !!r.closed_at, posted: r.posted_at, found: r.found_at, dayOnly: !!r.posted_at?.endsWith(' 00:00:00'),
     stage: stageOf(r.status, r.state), status: r.status, appliedAt: r.submitted_at, alerted: !!r.alerted,
-    ...kindOf(r.role), fit: fits.get(r.id), ...(verdict?.(r.id) ?? { curated: null, blockers: [], checks: [] }),
+    ...kindOf(r.role), fit: fits.get(r.id), ...(verdict?.(r.id) ?? { curated: null, blockers: [], checks: [], unread: false }),
   }));
 }
 

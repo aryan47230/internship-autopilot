@@ -2,24 +2,29 @@
  * Jobs from sources without a feed (Workday, SuccessFactors, company sites). Read each recent one's own page once
  * a day: the employer's posting date shows a repost, and the description is what the visa and degree rules need.
  */
-import { utc, type Db } from '@autopilot/db';
+import { fromUtc, utc, type Db } from '@autopilot/db';
 import { datesFromHtml, isoDay, jdSource } from '../ingest/jd-fetch.ts';
-import { judge, type Rules } from './filter.ts';
+import { queueAlert } from './alerts.ts';
+import { judge, listed, type Rules } from './filter.ts';
 import { get, Lane, sleep, type Get } from './http.ts';
 
 const DAYS = 8;
 const REREAD_HOURS = 24;
 const BATCH = 60;
+/** Visa limits are often the last lines of a long page, so keep nearly all of it. */
+const MAX_TEXT = 100_000;
+/** A job this old is no longer news. */
+const ALERT_HOURS = 48;
 const FEEDS = `('greenhouse','lever','ashby')`;
 
-interface Job { id: number; role: string; location: string | null; terms: string | null; apply_url: string; description: string | null; sponsorship: string; posted_at: string | null }
+interface Job { id: number; company: string; role: string; location: string | null; terms: string | null; apply_url: string; description: string | null; sponsorship: string; sponsorship_quote: string | null; posted_at: string | null; found_at: string; alert_waiting: number }
 
 export function duePages(db: Db, now = new Date()): Job[] {
-  return db.prepare(`select id, role, location, terms, apply_url, description, sponsorship, posted_at from jobs
+  return db.prepare(`select id, company, role, location, terms, apply_url, description, sponsorship, sponsorship_quote, posted_at, found_at, alert_waiting from jobs
     where closed_at is null and hidden_reason is null and apply_url like 'http%'
       and (platform not in ${FEEDS} or board is null or description is null)
-      and min(coalesce(first_posted_at, found_at), found_at) > ? and (page_read_at is null or page_read_at < ?)
-    order by page_read_at is not null, coalesce(posted_at, found_at) desc`)
+      and ((min(coalesce(first_posted_at, found_at), found_at) > ? and (page_read_at is null or page_read_at < ?)) or (page_read_at is null and description is null))
+    order by alert_waiting desc, page_read_at is not null, coalesce(posted_at, found_at) desc`)
     .all(utc(+now - DAYS * 86_400_000), utc(+now - REREAD_HOURS * 3_600_000)) as Job[];
 }
 
@@ -40,10 +45,10 @@ export async function readPage(url: string, fetcher: Get = get, lane?: Lane): Pr
   }
   if (SLOW_DOWN.includes(res.status)) throw new SlowDown();
   if (res.status !== 200) return null;
-  if (src.kind === 'html') return { closed: false, date: datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, 20_000) ?? null };
+  if (src.kind === 'html') return { closed: false, date: datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, MAX_TEXT) ?? null };
   const body = JSON.parse(res.text);
   const date = body?.jobPostingInfo?.startDate ?? body?.first_published ?? (body?.createdAt ? new Date(body.createdAt).toISOString() : null);
-  return { closed: false, date: date ? isoDay(String(date)) : null, description: src.pick(body)?.slice(0, 20_000) ?? null };
+  return { closed: false, date: date ? isoDay(String(date)) : null, description: src.pick(body)?.slice(0, MAX_TEXT) ?? null };
 }
 
 export function savePage(db: Db, j: Job, p: PageRead | null, rules: Rules, now = new Date()) {
@@ -53,10 +58,14 @@ export function savePage(db: Db, j: Job, p: PageRead | null, rules: Rules, now =
     if (p.closed) { db.prepare('update jobs set closed_at = ? where id = ?').run(utc(now), j.id); return; }
     if (p.date && p.date <= utc(now).slice(0, 10) && p.date !== j.posted_at?.slice(0, 10)) db.prepare('update jobs set posted_at = ? where id = ?').run(`${p.date} 00:00:00`, j.id); // the database keeps the earliest one
     if (!p.description || j.description) return;
-    const v = judge({ role: j.role, meta: 'intern', location: j.location, description: p.description, terms: j.terms ? JSON.parse(j.terms) : null,
-      no_sponsorship: j.sponsorship === 'refuses', citizenship_required: j.sponsorship === 'citizens_only' || j.sponsorship === 'clearance' }, rules);
+    const v = judge({ company: j.company, role: j.role, meta: 'intern', location: j.location, description: p.description, terms: j.terms ? JSON.parse(j.terms) : null,
+      ...listed(j) }, rules);
     db.prepare(`update jobs set description = ?, sponsorship = case when ? = 'unknown' then sponsorship else ? end, sponsorship_quote = coalesce(?, sponsorship_quote), hidden_reason = ? where id = ?`)
       .run(p.description, v.sponsorship, v.sponsorship, v.quote, v.hidden, j.id);
+    // The alert was held until the posting could be read. Now it can, so send it if nothing rules you out.
+    if (!j.alert_waiting) return;
+    db.prepare('update jobs set alert_waiting = 0 where id = ?').run(j.id);
+    if (!v.hidden && +now - +fromUtc(j.found_at) < ALERT_HOURS * 3_600_000) queueAlert(db, j.id, v.track, now);
   })();
 }
 

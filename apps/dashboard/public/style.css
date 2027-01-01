@@ -44,6 +44,7 @@ kbd { font: 12px/1 ui-monospace, Consolas, monospace; border: 1px solid var(--li
 .chips button { font-size: 14px; border-color: var(--line); border-radius: 99px; padding: 3px 11px; font-weight: 500; color: var(--ink); }
 .chips button[aria-pressed=true] { background: var(--tint); border-color: var(--brand); color: var(--tint-ink); }
 .chips .clear { border-color: transparent; color: var(--brand); }
+.sum .clear { border: 0; background: none; padding: 0; color: var(--brand); font: inherit; text-decoration: underline; cursor: pointer; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .filters select, .search input, .pick select, .track select { height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 0 10px; max-width: 100%; }
 .search { flex: 1 1 260px; position: relative; } .search input { width: 100%; padding-right: 34px; } .search kbd { position: absolute; right: 10px; top: 9px; } .search input:focus + kbd { display: none; }

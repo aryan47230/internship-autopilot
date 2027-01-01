@@ -67,7 +67,7 @@ describe('decisions', () => {
 it('adds the new table and columns to a database made by the first version', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dash-')), file = join(dir, 'a.db');
   const first = openDb(file); const id = add(first);
-  first.exec('drop trigger first_posted_insert; drop trigger first_posted_update; alter table jobs drop column first_posted_at; alter table jobs drop column page_read_at; drop table triage; pragma user_version = 1'); first.close();
+  first.exec('drop trigger first_posted_insert; drop trigger first_posted_update; alter table jobs drop column first_posted_at; alter table jobs drop column page_read_at; alter table jobs drop column alert_waiting; drop table triage; pragma user_version = 1'); first.close();
   const db = openDb(file); setTriage(db, id, 'saved');
   expect([listJobs(db, none)[0].stage, db.pragma('user_version', { simple: true })]).toEqual(['saved', SCHEMA_VERSION]);
   expect(db.prepare('select first_posted_at = posted_at or posted_at is null as ok from jobs').get()).toEqual({ ok: 1 });

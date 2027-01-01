@@ -48,7 +48,9 @@ describe('filter', () => {
 });
 
 const NOW = new Date('2026-12-26T12:00:00Z');
-const gh = (id: number, title: string, published = '2026-11-01T00:00:00Z') => ({ id, title, absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${id}`, location: { name: 'Austin, TX' }, first_published: published, company_name: 'Acme', content: 'Build things.' });
+/** Long enough to count as a description that could be read. */
+const FILL = 'You will design, build and test new products with a small team of engineers. '.repeat(6);
+const gh = (id: number, title: string, published = '2026-11-01T00:00:00Z') => ({ id, title, absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${id}`, location: { name: 'Austin, TX' }, first_published: published, company_name: 'Acme', content: FILL });
 function board(jobs: any[]) {
   const db = openDb(':memory:');
   addBoards(db, [{ platform: 'greenhouse', slug: 'acme' }], 'github');

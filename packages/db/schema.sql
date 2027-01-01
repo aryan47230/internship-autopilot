@@ -43,6 +43,7 @@ create table jobs (
   found_at text not null default current_timestamp,
   first_posted_at text,              -- the earliest date any source gave; kept by the triggers below
   page_read_at text,                 -- when the employer's own page was last read (sources without a feed)
+  alert_waiting integer not null default 0, -- 1 while a phone alert waits for the description
   unique (platform, board, external_id)
 );
 create table job_sightings (

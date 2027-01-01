@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export type Db = Database.Database;
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 /** A repost moves posted_at forward, so the database itself keeps the earliest date it was ever given. */
 const FIRST_POSTED = `create trigger first_posted_insert after insert on jobs when new.posted_at is not null
   begin update jobs set first_posted_at = min(new.posted_at, coalesce(new.first_posted_at, new.posted_at)) where id = new.id; end;
@@ -22,6 +22,9 @@ const MIGRATIONS: Record<number, string> = {
   alter table jobs add column page_read_at text;
   update jobs set first_posted_at = posted_at;
   ${FIRST_POSTED}`,
+  // Descriptions used to be cut at 20,000 letters, which can lose a visa limit at the end. Read those again in full.
+  3: `alter table jobs add column alert_waiting integer not null default 0;
+  update jobs set description = null, page_read_at = null where length(description) between 19900 and 20000;`,
 };
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));

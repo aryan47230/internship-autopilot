@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { copiesOf, copyKey, dateBlockers, defenseEmployer, degreeBlocker, graduationBlocker, minGpa, postingVerdict, visaBlockers, type Me, type Posting } from '../apps/worker/src/poller/curated.ts';
+import { copiesOf, copyKey, dateBlockers, degreeBlocker, graduationBlocker, minGpa, postingVerdict, type Me, type Posting } from '../apps/worker/src/poller/curated.ts';
+import { defenseEmployer, visaBlockers } from '../apps/worker/src/poller/visa.ts';
 import { duePages, readPage, readPages, savePage, SlowDown } from '../apps/worker/src/poller/pages.ts';
 import { Lane } from '../apps/worker/src/poller/http.ts';
 import { loadRules } from '../apps/worker/src/poller/filter.ts';

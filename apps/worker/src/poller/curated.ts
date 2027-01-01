@@ -3,9 +3,10 @@
  * the way. Plain rules over what the posting says. Every failed rule becomes a line you can read, with the
  * posting's own words where there are some.
  */
-import { gradOnly, sponsorshipSignals, UNDERGRAD } from '@autopilot/core';
+import { gradOnly, UNDERGRAD } from '@autopilot/core';
 import { fromUtc } from '@autopilot/db';
 import { couldBeInUS } from './filter.ts';
+import { isQuestion, quote, readable, sentences, VISA_REASONS, visaBlockers } from './visa.ts';
 
 export interface Me { grad: { year: number; month: number } | null; gpa: number | null; needsSponsorship: boolean; targetYear: number }
 export interface Verdict { blockers: string[]; checks: string[] }
@@ -45,13 +46,6 @@ export function dateBlockers(j: Dated, copies: Dated[], targetYear: number, now 
   return out;
 }
 
-// ---- Reading sentences
-/** "Ph.D." and "M.S." lose their dots, so a sentence doesn't end in the middle of a degree. */
-const sentences = (t: string) => t.replace(/[‘’]/g, "'").replace(/\bPh\.\s?D\b\.?/gi, 'PhD').replace(/\b([MB])\.\s?(S|A)\b\.?(c\b\.?)?/g, '$1$2').replace(/\u00a0/g, ' ').split(/(?<=[!?;])\s+|(?<=[a-z0-9)]{2}\.)\s+|\n+|•/).map((s) => s.trim()).filter(Boolean);
-/** Application-form questions ("Will you now or in the future require sponsorship?") are asked of everyone. */
-const isQuestion = (s: string) => /\?\W*$/.test(s) || /^\W*(\d+[.)]\s*)?(will|do|does|are|would|can|have|is)\s+(you|the applicant)\b/i.test(s) || /\byes\s*\/\s*no\b/i.test(s);
-const quote = (s: string) => `“${s.length > 170 ? `${s.slice(0, 167).trimEnd()}…` : s}”`;
-
 // ---- 2. Undergraduate
 const GRAD_TITLE = /(?<!\b(new|recent|under)[- ]?)\bgraduate\b/i;
 const COLLEGE = /\b(four|4)[- ]year\b|\bfirst year of college\b|\bb\.?sc\b/i;
@@ -73,55 +67,6 @@ export function degreeBlocker(role: string, text: string): string | null {
   const s = sentences(text).find((x) => !isQuestion(x) && GRAD_TEXT.some((re) => re.test(x)));
   if (s) return `Master's or PhD students: ${quote(s)}`;
   return gradOnly({ role, jd_text: open }).gradOnly ? "Master's or PhD students only" : null;
-}
-
-// ---- 3. Work authorization
-const DEFENSE = new RegExp(String.raw`\b(lockheed|northrop|raytheon|rtx|general dynamics|l3 ?harris|bae|leidos|saic|booz allen|anduril|huntington ingalls|(mit )?lincoln lab(s|oratory|oratories)?|sandia|los alamos|lawrence livermore|national lab(s|oratory|oratories)|caci|sierra nevada|aerovironment|rocketdyne|textron|collins aerospace|mantech|peraton|shield ai|spx communications?|tci international|applied research associates|jhu ?apl|johns hopkins (university )?(apl|applied physics lab(oratory)?)|mitre)\b`, 'i');
-export const defenseEmployer = (company: string): string | null => company.replace(/[-–]/g, ' ').match(DEFENSE)?.[0] ?? null;
-
-const RESTRICTED: RegExp[] = [
-  /\b(U\.?\s?S\.?(A\.?)?|United States|American)\s+citizen(s|ship)?\b/i, /\bcitizens?(hip)? (of|in) the (U\.?S|United States)/i, /\bcitizenship\b[^.\n]{0,25}\brequire(d|ments?)\b/i,
-  /\bgreen[- ]card\b/i, /\bpermanent residen(t|ts|cy|ce)\b/i, /\b(U\.?\s?S\.?|United States)[\s-]+persons?\b/i, /\bprotected individual\b/i,
-  /\b(security|secret|ts\/sci|sci|dod|doe|government|federal|interim|public trust|q|l)[- ]+clearances?\b/i, /\bclearances?\b[^.\n]{0,25}\b(required|eligib)/i, /\b(obtain|hold|maintain|possess)\b[^.\n]{0,40}\bclearance\b/i,
-  /\bexport[- ]control(s|led|ling)?\b/i, /\bexport (administration|laws?|regulations?|licen[cs]e)\b/i, /\binternational traffic in arms\b/i,
-];
-const CAPS = /\bITAR\b|\bEAR\b(?!\s*:?\s*\$)/; // "ear" is a word, "EAR" is a regulation
-/** Sentences about fairness, or saying the limit does not apply. */
-const FAIRNESS = /\b(without regard|regardless of|discriminat\w*|equal (employment )?opportunity|protected (veteran|status|characteristic|class)|e-?verify)\b/i;
-const HARD = /\b(must be|required|only|ITAR|EAR|export)\b/;
-const NOT_NEEDED = /\b(no|not|without|n't)\b[^.\n]{0,45}\b(clearance|citizenship|green card)\b[^.\n]{0,30}\b(required|needed|necessary|requirements?)\b|\b(clearance|citizenship|green card)\b[^.\n]{0,20}\bnot (be )?(required|needed|necessary)\b/i;
-const ABROAD_LAW = /\b(singapore|canadian|australian|eu|uk) (citizens?|permanent residents?)\b/i;
-const MEDICAL = /\b(medical|customs|background|health|student|tb|credit) clearance\b/i;
-
-export function restriction(text: string): string | null {
-  const hits = sentences(text).filter((s) => {
-    if (isQuestion(s) || ABROAD_LAW.test(s) || (FAIRNESS.test(s) && !HARD.test(s))) return false;
-    if (CAPS.test(s)) return true;
-    const hit = RESTRICTED.find((re) => re.test(s));
-    if (!hit || (MEDICAL.test(s) && /clearance/.test(hit.source))) return false;
-    return !(NOT_NEEDED.test(s) && !/\b(must|only)\b|export/i.test(s));
-  });
-  return hits.find((s) => s.length > 45) ?? hits[0] ?? null; // a full sentence says more than its heading
-}
-
-/** Refusals the shared reader misses because of their word order or length. */
-const NO_VISA = [
-  /\bnot\b[^.\n]{0,40}\bsponsorship (will be|is) (provided|offered|available)\b/i,
-  /\b(f-?1|temporary visas?|sponsorship)\b[^.\n]{0,160}\b(not eligible|ineligible|not be (considered|hired)|cannot be hired)\b/i,
-];
-export function visaBlockers(j: { company: string; sponsorship: string; quote: string | null; text: string }): string[] {
-  const out: string[] = [];
-  const asked = sentences(j.text).filter((s) => !isQuestion(s)).join('\n');
-  const sig = sponsorshipSignals(asked);
-  const none = sentences(asked).find((s) => sponsorshipSignals(s).noSponsorship || NO_VISA.some((re) => re.test(s)));
-  if (none || sig.noSponsorship) out.push(`No visa sponsorship: ${quote(none ?? sig.quote ?? '')}`);
-  else if (j.sponsorship === 'refuses' && (!j.quote || !j.text)) out.push('No visa sponsorship, by the job list'); // a saved quote was read from the text, which was just read again
-  const limit = restriction(asked) ?? sentences(asked).find((s) => !MEDICAL.test(s) && !NOT_NEEDED.test(s) && sponsorshipSignals(s).citizenship);
-  if (limit) out.push(`Citizenship, clearance or export control: ${quote(limit)}`);
-  else if (['citizens_only', 'clearance'].includes(j.sponsorship) && (!j.quote || !j.text)) out.push(j.sponsorship === 'clearance' ? 'Needs a security clearance' : 'US citizens only, by the job list');
-  const defense = defenseEmployer(j.company);
-  if (defense) out.push(`Defense or export-controlled employer (${defense})`);
-  return out;
 }
 
 // ---- 4. Graduation window, GPA and location
@@ -180,6 +125,7 @@ export function minGpa(text: string): { gpa: number; preferred: boolean } | null
   return best;
 }
 
+export const UNREAD = 'No readable description, so visa and degree limits can’t be checked';
 export interface Posting { company: string; role: string; location: string | null; description: string | null; sponsorship: string; sponsorship_quote: string | null; hidden_reason: string | null; closed_at: string | null }
 
 /** Everything except the dates and what you applied to: it changes only when the posting does. */
@@ -196,9 +142,9 @@ export function postingVerdict(j: Posting, me: Me): Verdict {
   else if (gpa && (me.gpa === null || gpa.gpa > me.gpa)) checks.push(`Check: ${gpa.preferred ? 'prefers a' : 'minimum'} GPA ${gpa.gpa.toFixed(1)}${me.gpa === null ? ', and yours isn’t in your profile' : ''}`);
   if (!couldBeInUS(j.location)) blockers.push(`Outside the US: ${j.location}`);
   if (j.closed_at) blockers.push('Closed');
-  const told = (j.hidden_reason === 'no visa sponsorship' || j.hidden_reason === 'US citizens only') ? visa.length : /^Master's\/PhD/.test(j.hidden_reason ?? '') ? degree : j.hidden_reason === 'outside the US' && !couldBeInUS(j.location);
+  const told = VISA_REASONS.includes(j.hidden_reason ?? '') ? visa.length : /^Master's\/PhD/.test(j.hidden_reason ?? '') ? degree : j.hidden_reason === 'outside the US' && !couldBeInUS(j.location);
   if (j.hidden_reason && !told) blockers.push(`Hidden by your search settings: ${j.hidden_reason}`);
   // Nothing above can be trusted without the posting's own words.
-  if ((text.match(/[a-z]/gi)?.length ?? 0) < 300) blockers.push('No readable description, so visa and degree limits can’t be checked');
+  if (!readable(text)) blockers.push(UNREAD);
   return { blockers, checks };
 }

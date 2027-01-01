@@ -54,7 +54,7 @@ function writeUrl(push = false) {
 // ---- Jobs list
 const badge = (kind, text, title = '') => `<span class="tag ${kind}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
 const fitTag = (j) => (j.fit == null ? '' : `<span class="fit ${j.fit >= 70 ? 'hi' : j.fit >= 50 ? 'mid' : ''}" title="Fit with your profile, 0 to 100"><b>${j.fit}</b> fit</span>`);
-const visaTag = (j) => (VISA[j.visa] ? badge(...VISA[j.visa]) : '');
+const visaTag = (j) => (VISA[j.visa] ? badge(...VISA[j.visa]) : j.limited ? badge('bad', 'Defense employer') : j.unread ? badge('warn', 'Visa not checked', 'Its description could not be read, so look for visa limits yourself') : '');
 const inTab = (j) => (f.tab === 'all' ? true : f.tab === 'new' ? j.stage === 'new' && !j.closed : j.stage === f.tab);
 
 const lines = (l) => `<ul>${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
@@ -99,6 +99,8 @@ function drawJobs() {
   shown = here.filter(inCats).sort(SORTS[f.sort]);
   const today = shown.filter((j) => group(j, now) === 'Today' || group(j, now) === 'In the last hour').length;
   $('sum').textContent = !loaded ? 'Loading your jobs…' : `${shown.length.toLocaleString()} ${shown.length === 1 ? 'job' : 'jobs'}${f.tab === 'new' && today ? `, ${today} posted today` : ''}`;
+  const unread = f.tab === 'new' && !f.visa && !f.curated ? jobs.filter((j) => inTab(j) && inCats(j) && matches(j, { ...f, visa: 'unread' }, now)).length : 0;
+  if (unread) $('sum').insertAdjacentHTML('beforeend', `. <button class="clear" data-unread>${unread.toLocaleString()} more not checked for visa limits</button>`);
   const at = shown.findIndex((j) => j.id === open);
   if (at >= limit) limit = Math.ceil((at + 1) / PAGE) * PAGE;
   let last = '', html = '';
@@ -220,6 +222,7 @@ const refilter = () => { limit = PAGE; writeUrl(); drawJobs(); $('list').parentE
 $('tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { f.tab = b.dataset.tab; open = null; refilter(); drawDetail(); } };
 $('chips').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
+  if ('unread' in b.dataset) { f.visa = 'unread'; $('visa').value = f.visa; }
   if ('clear' in b.dataset) { Object.assign(f, { cats: [], q: '', place: '', posted: '', term: '', visa: '', curated: false }); for (const k of FIELDS) $(k).value = f[k]; }
   else f.cats = f.cats.includes(b.dataset.cat) ? f.cats.filter((c) => c !== b.dataset.cat) : [...f.cats, b.dataset.cat];
   refilter();

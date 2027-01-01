@@ -39,7 +39,7 @@ export async function pollBoard(db: Db, b: Board, rules: Rules, lane?: Lane, fet
     for (const p of picked) {
       const host = new URL(p.url).hostname.replace(/^www\./, '');
       if (b.platform === 'greenhouse' && !host.endsWith('greenhouse.io')) site = host;
-      const v = judge({ role: p.role, meta: p.meta, location: p.location, description: p.description }, rules);
+      const v = judge({ company: b.company ?? p.company ?? b.slug, role: p.role, meta: p.meta, location: p.location, description: p.description }, rules);
       const { id, isNew } = saveJob(db, {
         company: b.company ?? p.company ?? b.slug, role: p.role, location: p.location, terms: v.terms, apply_url: p.url, platform: b.platform, board: b.slug,
         external_id: p.external_id, description: p.description, sponsorship: v.sponsorship, sponsorship_quote: v.quote, hidden_reason: v.hidden, posted_at: p.posted_at, source: 'ats_direct',

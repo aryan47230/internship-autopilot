@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dbPath, fromUtc, getSetting, setSetting, utc, type Db } from '@autopilot/db';
-import type { Track } from './filter.ts';
+import { loadRules, type Track } from './filter.ts';
+import { limitedCompanies, readable } from './visa.ts';
 import { UA } from './http.ts';
 
 const MAX_SINGLE = 5;
@@ -40,10 +41,18 @@ export function setBaseResume(db: Db, track: Track, pdf: string): string {
 
 /**
  * Queue one alert, and put the job in the preparation queue with the ready-made resume for its track.
- * Nothing here approves or submits anything. Returns false if this job was already handled.
+ * Nothing here approves or submits anything. Returns false if this job was already handled, or if your visa
+ * rules it out. A job whose description hasn't been read yet waits: pages.ts reads it first and asks again.
  */
 export function queueAlert(db: Db, jobId: number, track: Track, now = new Date()): boolean {
   return db.transaction(() => {
+    const j = db.prepare('select company, role, description, sponsorship, hidden_reason from jobs where id = ?').get(jobId) as { company: string; role: string; description: string | null; sponsorship: string; hidden_reason: string | null };
+    if (j.hidden_reason) return false;
+    if (loadRules(db).who.needsSponsorship) {
+      if (j.sponsorship !== 'offers' && limitedCompanies(db).has(j.company)) return false;
+      if (db.prepare(`select 1 from jobs where company = ? and role = ? and sponsorship in ('refuses','citizens_only','clearance')`).get(j.company, j.role)) return false; // another copy says so
+      if (!readable(j.description)) { db.prepare('update jobs set alert_waiting = 1 where id = ?').run(jobId); return false; }
+    }
     if (db.prepare('select 1 from applications where job_id = ?').get(jobId)) return false;
     // One role posted once per office gets one alert.
     const twin = db.prepare(`select 1 from alerts a join jobs o on o.id = a.job_id join jobs j on j.id = ? where o.company = j.company and o.role = j.role and a.created_at > ?`);
@@ -89,7 +98,7 @@ export async function sendAlerts(db: Db, push: Push, now = () => new Date()): Pr
   const jobs = db.prepare(`select a.job_id, j.company, j.role, j.location, j.terms, j.apply_url, j.posted_at, j.found_at, j.sponsorship, r.pdf_path as resume,
       replace(p.notes, 'Resume track: ', '') as track
     from alerts a join jobs j on j.id = a.job_id left join applications p on p.job_id = j.id left join resume_versions r on r.id = p.resume_id
-    where a.sent_at is null and j.closed_at is null and a.created_at > ? order by a.created_at`).all(utc(+now() - GIVE_UP_HOURS * 3_600_000)) as AlertJob[];
+    where a.sent_at is null and j.closed_at is null and j.hidden_reason is null and a.created_at > ? order by a.created_at`).all(utc(+now() - GIVE_UP_HOURS * 3_600_000)) as AlertJob[];
   if (!jobs.length) return 0;
   const batches = jobs.length > MAX_SINGLE ? [jobs] : jobs.map((j) => [j]);
   let sent = 0;

@@ -10,7 +10,8 @@
 import { dbPath, getSetting, openDb, setSetting, sourceRace, utc, type BoardPlatform, type Db } from '@autopilot/db';
 import { makeTopic, ntfy, ntfyServer, sendAlerts, setBaseResume } from './alerts.ts';
 import { crawlBoards } from './common-crawl.ts';
-import { loadRules, rejudge, type Track } from './filter.ts';
+import { loadRules, rejudge, RULES_VERSION, type Track } from './filter.ts';
+import { shareLimits } from './visa.ts';
 import { Lane, sleep } from './http.ts';
 import { readLists } from './lists.ts';
 import { readPages } from './pages.ts';
@@ -40,7 +41,7 @@ async function run(db: Db, once: boolean) {
   let rules = loadRules(db);
   const refresh = async () => {
     const next = loadRules(db);
-    const print = JSON.stringify(next);
+    const print = JSON.stringify({ ...next, version: RULES_VERSION });
     if (print !== getSetting(db, 'rules_used', '')) { // new rules: read every board and list again in full
       db.exec('update boards set etag = null; update feeds set etag = null;');
       const hidden = await rejudge(db, next);
@@ -48,6 +49,8 @@ async function run(db: Db, once: boolean) {
       if (hidden) log(`Your rules hide ${hidden} jobs that were saved earlier`);
     }
     rules = next;
+    const shared = shareLimits(db, next);
+    if (shared) log(`Hid ${shared} more copies of jobs with visa limits`);
   };
   await refresh();
   let reading = false;

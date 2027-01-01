@@ -33,7 +33,9 @@ export function places(location) {
 /** Everything but the tab and the role type, so their counts can show what a click would give. */
 export function matches(j, f, now = new Date()) {
   if (f.curated && !j.curated) return false;
-  if (j.stage !== 'applied' && j.limited && !f.visa) return false;
+  // Jobs with visa limits, and ones nobody could check yet, stay out unless you ask for them.
+  if (j.stage === 'new' && ((j.limited && f.visa !== 'all') || (j.unread && f.visa !== 'all' && f.visa !== 'unread'))) return false;
+  if (f.visa === 'unread' && !(j.unread && !j.limited)) return false;
   if (f.visa === 'offers' && j.visa !== 'offers') return false;
   if (f.place && !places(j.location).includes(f.place)) return false;
   if (f.term && !j.terms.includes(f.term)) return false;

@@ -1,5 +1,6 @@
 /** Which jobs are worth an alert. Everything here is a plain rule, so a decision takes no time and costs nothing. */
 import { checkEligibility, classifyRole, prefsFrom, sponsorshipSignals, type SearchPrefs } from '@autopilot/core';
+import { CITIZENS, DEFENSE_JOB, defenseEmployer, NO_SPONSOR, shareLimits, VISA_REASONS, visaLimits } from './visa.ts';
 import { inMyFields, OTHER_FIELD } from './fields.ts';
 import { getSetting, type Db, type Sponsorship } from '@autopilot/db';
 
@@ -78,22 +79,27 @@ export function loadRules(db: Db): Rules {
   const year = p ? Number(JSON.parse(p.education)[0]?.grad_year) : NaN;
   return {
     prefs: prefsFrom({ no_sponsorship: 'hide', citizenship_only: 'hide', ...raw }),
-    who: { needsSponsorship: !!(us.needs_sponsorship_now || us.needs_sponsorship_future), citizen: us.citizen ?? null },
+    who: { needsSponsorship: p ? !!(us.needs_sponsorship_now || us.needs_sponsorship_future) : true, citizen: us.citizen ?? null },
     gradYear: Number.isInteger(year) ? year : null,
     usOnly: getSetting(db, 'us_only', true),
   };
 }
 
 export interface Candidate {
-  role: string; meta?: string; location?: string | null; description?: string | null; season?: string | null; terms?: string[] | null;
+  company?: string; role: string; meta?: string; location?: string | null; description?: string | null; season?: string | null; terms?: string[] | null;
   degrees?: string[] | null; no_sponsorship?: boolean; citizenship_required?: boolean;
 }
 export interface Verdict { hidden: string | null; terms: string[]; track: Track; sponsorship: Sponsorship; quote: string | null }
 
 export function judge(c: Candidate, r: Rules): Verdict {
-  const e = checkEligibility({ ...c, jd_text: withoutGradDates(c.description) }, r.prefs, r.who);
-  const sig = sponsorshipSignals(c.description);
-  const sponsorship: Sponsorship = e.citizenship ? (/clearance/i.test(sig.quote ?? '') ? 'clearance' : 'citizens_only') : e.noSponsorship ? 'refuses' : sig.offers ? 'offers' : 'unknown';
+  // Visa limits are read here, by the strict rules in visa.ts, so the shared check is told they don't matter.
+  const e = checkEligibility({ ...c, no_sponsorship: false, citizenship_required: false, jd_text: withoutGradDates(c.description) }, r.prefs, { needsSponsorship: false, citizen: true });
+  const limits = visaLimits(c.description), stated = (reason: string) => limits.find((l) => l.reason === reason);
+  const us = stated(CITIZENS), refused = !!stated(NO_SPONSOR) || !!c.no_sponsorship;
+  const sponsorship: Sponsorship = us?.sponsorship ?? (c.citizenship_required ? 'citizens_only' : refused ? 'refuses' : sponsorshipSignals(c.description).offers ? 'offers' : 'unknown');
+  const visa = r.who.needsSponsorship && refused && r.prefs.no_sponsorship === 'hide' ? NO_SPONSOR
+    : r.who.citizen === true || r.prefs.citizenship_only !== 'hide' ? null
+      : us || c.citizenship_required ? CITIZENS : r.who.needsSponsorship && c.company && defenseEmployer(c.company) ? DEFENSE_JOB : null;
   const years = r.prefs.terms.map((t) => t.slice(-4));
   const named: string[] = c.role.match(/\b20\d\d\b/g) ?? [];
   const grad = gradYears(c.description);
@@ -102,20 +108,30 @@ export function judge(c: Candidate, r: Rules): Verdict {
       : r.usOnly && (!couldBeInUS(c.location) || (GERMAN_TITLE.test(c.role) && !US.test(notDelaware(c.location ?? '')))) ? 'outside the US'
         : NOT_TECHNICAL.test(c.role) && !TECHNICAL.test(c.role) ? 'not an ECE/CS role'
           : inMyFields(c.role, c.description) === false ? OTHER_FIELD
-          : e.hidden ?? (grad && r.gradYear && (r.gradYear < grad.min || r.gradYear > grad.max) ? 'asks for a different graduation year' : null);
-  return { hidden, terms: e.terms, track: trackOf(c.role), sponsorship, quote: sig.quote ?? null };
+          : e.hidden ?? visa ?? (grad && r.gradYear && (r.gradYear < grad.min || r.gradYear > grad.max) ? 'asks for a different graduation year' : null);
+  return { hidden, terms: e.terms, track: trackOf(c.role), sponsorship, quote: (us ?? limits[0])?.quote.slice(0, 500) ?? null };
 }
 
-/** Apply the rules to open jobs saved earlier (such as imported ones). A reason already there stays, except the field rule's own. */
+/** A limit saved without a quote came from a job list. One with a quote was read from the text, which is read again. */
+export const listed = (j: { sponsorship: string; sponsorship_quote: string | null; description: string | null }) => {
+  const kept = !j.sponsorship_quote || !j.description;
+  return { no_sponsorship: kept && j.sponsorship === 'refuses', citizenship_required: kept && (j.sponsorship === 'citizens_only' || j.sponsorship === 'clearance') };
+};
+/** Change this when a rule changes, so every saved job is judged again. */
+export const RULES_VERSION = 2;
+
+/** Apply the rules to open jobs saved earlier (such as imported ones). A reason already there stays, except the field and visa rules' own. */
 export async function rejudge(db: Db, r: Rules): Promise<number> {
-  const jobs = db.prepare(`select id, role, location, description, terms, sponsorship, hidden_reason from jobs where closed_at is null and (hidden_reason is null or hidden_reason = ?)`)
-    .all(OTHER_FIELD) as { id: number; role: string; location: string | null; description: string | null; terms: string | null; sponsorship: Sponsorship; hidden_reason: string | null }[];
-  const hide = db.prepare('update jobs set hidden_reason = ? where id = ?');
+  const jobs = db.prepare(`select id, company, role, location, description, terms, sponsorship, sponsorship_quote, hidden_reason from jobs where closed_at is null and (hidden_reason is null or hidden_reason in (?,?,?,?))`)
+    .all(OTHER_FIELD, ...VISA_REASONS) as { id: number; company: string; role: string; location: string | null; description: string | null; terms: string | null; sponsorship: Sponsorship; sponsorship_quote: string | null; hidden_reason: string | null }[];
+  const save = db.prepare('update jobs set hidden_reason = ?, sponsorship = ?, sponsorship_quote = ? where id = ?');
   let hidden = 0;
   for (const [i, j] of jobs.entries()) {
-    const v = judge({ ...j, meta: 'intern', terms: j.terms ? JSON.parse(j.terms) : null, no_sponsorship: j.sponsorship === 'refuses', citizenship_required: j.sponsorship === 'citizens_only' || j.sponsorship === 'clearance' }, r);
-    if (v.hidden !== j.hidden_reason) { hide.run(v.hidden, j.id); if (v.hidden) hidden++; }
+    const v = judge({ ...j, meta: 'intern', terms: j.terms ? JSON.parse(j.terms) : null, ...listed(j) }, r);
+    const says = v.sponsorship === 'citizens_only' && !v.quote ? j.sponsorship : v.sponsorship; // a list's "clearance" stays as it is
+    if (v.hidden !== j.hidden_reason || says !== j.sponsorship || v.quote !== j.sponsorship_quote) save.run(v.hidden, says, v.quote, j.id);
+    if (v.hidden && v.hidden !== j.hidden_reason) hidden++;
     if (i % 50 === 49) await new Promise((next) => setImmediate(next)); // let polling carry on
   }
-  return hidden;
+  return hidden + shareLimits(db, r);
 }
