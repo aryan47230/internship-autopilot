@@ -8,12 +8,16 @@
   ],
   "scripts": {
     "db:migrate": "tsx --env-file=.env packages/core/src/migrate.ts",
+    "db:import-postgres": "tsx --env-file=.env packages/db/src/import-postgres.ts",
     "worker": "tsx --env-file=.env apps/worker/src/main.ts",
+    "poller": "tsx --env-file-if-exists=.env apps/worker/src/poller/main.ts",
+    "dashboard": "tsx --env-file-if-exists=.env apps/dashboard/src/server.ts",
     "ingest": "tsx --env-file=.env apps/worker/src/cli.ts ingest",
     "web": "next dev apps/web -p 3000",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "cli": "tsx --env-file=.env apps/worker/src/cli.ts",
+    "detect": "tsx packages/ats/src/cli.ts",
     "web:build": "next build apps/web",
     "web:start": "next start apps/web -p 3000"
   },
