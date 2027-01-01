@@ -1,4 +1,4 @@
-import { day, esc, group, matches, places, prose, SORTS, tally, time, when, posted } from './view.js';
+import { day, esc, group, matches, places, prose, SORTS, tally, time, when, posted, UNDATED } from './view.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = [['new', 'New'], ['saved', 'Saved'], ['applied', 'Applied'], ['skipped', 'Skipped'], ['all', 'All']];
@@ -63,9 +63,9 @@ const why = (j) => (j.blockers.length ? `<details class="whynot" data-why="${j.i
   : j.checks.length ? `<p class="checks">${esc(j.checks.join('. '))}</p>` : '');
 
 function card(j) {
-  const fresh = !j.dayOnly && Date.now() - posted(j) < 36e5;
+  const fresh = !j.undated && !j.dayOnly && Date.now() - posted(j) < 36e5;
   return `<div class="job${j.id === open ? ' on' : ''}"><button data-id="${j.id}" ${j.id === open ? 'aria-current="true"' : ''}>
-    <span class="who"><span>${esc(j.company)}</span><time class="${fresh ? 'fresh' : ''}">${when(posted(j), new Date(), j.dayOnly)}</time></span>
+    <span class="who"><span>${esc(j.company)}</span><time class="${fresh ? 'fresh' : ''}">${j.undated ? 'date not confirmed' : when(posted(j), new Date(), j.dayOnly)}</time></span>
     <strong>${esc(j.role)}</strong>
     <span class="where">${esc(j.location ?? 'Location not listed')}</span>
     <span class="tags">${j.curated ? badge('star', '✨ Curated', 'New, open to undergraduates, and nothing found that rules you out') : ''}${fitTag(j)}${badge('', j.category)}${visaTag(j)}${j.alerted ? badge('good', 'Alert sent') : ''}${j.closed ? badge('', 'Closed') : ''}${j.stage === 'applied' ? badge('good', STATUS[j.status]) : f.tab === 'all' && j.stage !== 'new' ? badge('', j.stage === 'saved' ? 'Saved' : 'Skipped') : ''}</span>
@@ -130,7 +130,7 @@ async function drawDetail(focus = false) {
   const ready = checker?.resumes.includes(j.track);
   const head = `<button class="back" data-back>Back to the list</button>
     <p class="who">${esc(j.company)}</p><h1>${esc(j.role)}</h1>
-    <p class="facts">${[j.location ?? 'Location not listed', j.terms.join(', '), `Posted ${when(posted(j), new Date(), j.dayOnly)}`, SYSTEM[j.platform]].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</p>
+    <p class="facts">${[j.location ?? 'Location not listed', j.terms.join(', '), j.undated ? UNDATED : `Posted ${when(posted(j), new Date(), j.dayOnly)}`, SYSTEM[j.platform]].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</p>
     <div class="actions">${actions(j)}</div>
     <p class="resume">${ready ? `Use your <a href="/resume/${j.track}" target="_blank">${j.track} resume</a>.` : `Best with a ${esc(j.track)} resume. You haven’t added one to v2 yet.`}</p>
     ${j.curated ? `<section class="cur yes"><h3>✨ Specially curated</h3><p>New, open to undergraduates, and nothing in the posting rules you out.</p>${j.checks.length ? lines(j.checks) : ''}</section>` : j.blockers.length ? `<section class="cur"><h3>Why not curated</h3>${lines([...j.blockers, ...j.checks])}</section>` : ''}`;

@@ -12,7 +12,10 @@ export function when(d, now = new Date(), dayOnly = false) {
   if (!dayOnly) { if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`; if (m < 720) return `${Math.round(m / 60)} h ago`; }
   return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 7 ? `${n} days ago` : date(d, now);
 }
+/** intern-list.com's dates can't be trusted, so its jobs never count as new and come last. */
+export const UNDATED = 'Posting date not confirmed';
 export function group(j, now = new Date()) {
+  if (j.undated) return UNDATED;
   const d = posted(j);
   if (!j.dayOnly && now - d < 36e5) return 'In the last hour';
   const n = daysApart(d, now);
@@ -39,12 +42,13 @@ export function matches(j, f, now = new Date()) {
   if (f.visa === 'offers' && j.visa !== 'offers') return false;
   if (f.place && !places(j.location).includes(f.place)) return false;
   if (f.term && !j.terms.includes(f.term)) return false;
+  if (f.posted && j.undated) return false;
   if (f.posted && now - posted(j) > f.posted * 864e5 + (j.dayOnly ? 864e5 : 0)) return false;
   if (f.q) { const hay = `${j.company} ${j.role} ${j.location ?? ''}`.toLowerCase(); if (!f.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w))) return false; }
   return true;
 }
 export const SORTS = {
-  new: (a, b) => posted(b) - posted(a) || b.id - a.id,
+  new: (a, b) => !!a.undated - !!b.undated || posted(b) - posted(a) || b.id - a.id,
   fit: (a, b) => (b.fit ?? -1) - (a.fit ?? -1) || posted(b) - posted(a),
   company: (a, b) => a.company.localeCompare(b.company) || posted(b) - posted(a),
 };

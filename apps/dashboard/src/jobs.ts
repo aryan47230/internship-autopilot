@@ -1,7 +1,7 @@
 /** What the dashboard shows and changes. Reads the same database the job checker writes to. */
 import { buildCandidate, CATEGORY_LABELS, jobCategory, scoreFit, type Candidate, type FitResult, type Profile } from '@autopilot/core';
 import { getSetting, utc, type Db } from '@autopilot/db';
-import { copiesOf, copyKey, dateBlockers, postingVerdict, UNREAD, type Dated, type Me, type Posting, type Verdict } from '../../worker/src/poller/curated.ts';
+import { INDIRECT, copiesOf, copyKey, dateBlockers, postingVerdict, UNREAD, type Dated, type Me, type Posting, type Verdict } from '../../worker/src/poller/curated.ts';
 import { loadRules, trackOf } from '../../worker/src/poller/filter.ts';
 import { limitedCompanies, VISA_REASONS as VISA_LIMITS } from '../../worker/src/poller/visa.ts';
 
@@ -16,7 +16,7 @@ const SHOWN = `((j.closed_at is null and (j.hidden_reason is null or j.hidden_re
 export type Stage = 'new' | 'saved' | 'applied' | 'skipped';
 export interface JobRow {
   id: number; company: string; role: string; location: string | null; terms: string[]; url: string | null; platform: string;
-  visa: string; limited: boolean; closed: boolean; posted: string | null; found: string; dayOnly: boolean;
+  visa: string; limited: boolean; closed: boolean; posted: string | null; found: string; dayOnly: boolean; undated: boolean;
   stage: Stage; status: string | null; appliedAt: string | null; alerted: boolean; category: string; track: string; fit: number | null;
   /** Null while the posting is still being checked. */
   curated: boolean | null; blockers: string[]; checks: string[];
@@ -127,7 +127,7 @@ export function listJobs(db: Db, fits: Pick<Fits, 'get'>, curator?: Curator): Jo
     order by coalesce(j.posted_at, j.found_at) desc, j.id desc`).all(...VISA_LIMITS) as any[];
   return rows.map((r) => ({
     id: r.id, company: r.company, role: r.role, location: r.location, terms: list(r.terms), url: webUrl(r.apply_url), platform: r.platform,
-    visa: r.sponsorship, limited: !!r.hidden_reason, closed: !!r.closed_at, posted: r.posted_at, found: r.found_at, dayOnly: !!r.posted_at?.endsWith(' 00:00:00'),
+    visa: r.sponsorship, limited: !!r.hidden_reason, closed: !!r.closed_at, posted: r.posted_at, found: r.found_at, dayOnly: !!r.posted_at?.endsWith(' 00:00:00'), undated: INDIRECT.test(r.apply_url),
     stage: stageOf(r.status, r.state), status: r.status, appliedAt: r.submitted_at, alerted: !!r.alerted,
     ...kindOf(r.role), fit: fits.get(r.id), ...(verdict?.(r.id) ?? { curated: null, blockers: [], checks: [], unread: false }),
   }));

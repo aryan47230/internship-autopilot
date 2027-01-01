@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findDirect, openDb, sameOpening, saveJob, type Db, type FoundJob } from '@autopilot/db';
-import { jobrightJd } from '../apps/worker/src/ingest/jd-fetch.ts';
+import { jdSource } from '../apps/worker/src/ingest/jd-fetch.ts';
 import { postingVerdict } from '../apps/worker/src/poller/curated.ts';
 import { loadRules } from '../apps/worker/src/poller/filter.ts';
 import { LISTS, readOneList } from '../apps/worker/src/poller/lists.ts';
@@ -18,10 +18,7 @@ describe('intern-list.com', () => {
     expect(() => parseInternList('<html></html>')).toThrow(/format/);
     expect(() => parseInternList(page([]))).toThrow(/format/);
   });
-  it('cuts the company notes off a description, and keeps the visa flags', () => {
-    const html = (flag: boolean) => `<script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', description: '<p>Build firmware.</p><p>Company H1B Sponsorship</p><p>Acme has sponsored 87 visas.</p>' })}</script><script>{"isCitizenOnly":${flag}}</script>`;
-    expect(jobrightJd(html(false))).toBe('Build firmware.'); expect(jobrightJd(html(true))).toMatch(/U\.S\. citizens only/);
-  });
+  it('leaves its job pages alone, since they ask for a security check', () => { expect(jdSource(`https://jobright.ai/jobs/info/${job.id}`)).toBeNull(); });
 });
 
 describe('matching a list row to the employer\'s posting', () => {

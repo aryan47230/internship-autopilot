@@ -89,19 +89,8 @@ export function jdSource(url: string): { kind: 'json' | 'html'; url: string; pic
       };
     }
   }
-  if (host === 'jobright.ai') return { kind: 'html', url, pick: jobrightJd };
+  if (host === 'jobright.ai') return null; // intern-list.com's pages ask automated readers for a security check, so leave them alone
   return { kind: 'html', url, pick: (html: string) => jdFromHtml(html) };
-}
-
-/**
- * jobright.ai (where intern-list.com's rows lead) adds its own notes about the company below each posting, such as
- * past H-1B numbers. Those say nothing about this job, so they are cut off.
- */
-export function jobrightJd(html: string): string | null {
-  const text = jdFromHtml(html)?.split(/\n?\s*(?:Company Overview|Company H1B Sponsorship)\b/)[0].trim();
-  if (!text) return null;
-  const notes = [/"isCitizenOnly":true/.test(html) && 'U.S. citizens only, according to Jobright.', /"isClearanceRequired":true/.test(html) && 'Security clearance required, according to Jobright.'].filter(Boolean);
-  return [text, ...notes].join('\n\n');
 }
 
 /** The description from a posting page: schema.org JobPosting if present, else the page text. */

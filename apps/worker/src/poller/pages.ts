@@ -26,7 +26,7 @@ export function duePages(db: Db, now = new Date()): Job[] {
       and (platform not in ${FEEDS} or board is null or description is null)
       and ((min(coalesce(first_posted_at, found_at), found_at) > ? and (page_read_at is null or page_read_at < ?)) or (page_read_at is null and description is null))
     order by alert_waiting desc, page_read_at is not null, coalesce(posted_at, found_at) desc`)
-    .all(utc(+now - DAYS * 86_400_000), utc(+now - REREAD_HOURS * 3_600_000)) as Job[];
+    .all(utc(+now - DAYS * 86_400_000), utc(+now - REREAD_HOURS * 3_600_000)).filter((j) => !INDIRECT.test((j as Job).apply_url)) as Job[]; // that site asks automated readers for a security check
 }
 
 export interface PageRead { closed: boolean; date: string | null; description: string | null }
@@ -46,8 +46,7 @@ export async function readPage(url: string, fetcher: Get = get, lane?: Lane): Pr
   }
   if (SLOW_DOWN.includes(res.status)) throw new SlowDown();
   if (res.status !== 200) return null;
-  if (INDIRECT.test(url) && /"isDeleted":true/.test(res.text)) return { closed: true, date: null, description: null };
-  if (src.kind === 'html') return { closed: false, date: INDIRECT.test(url) ? null : datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, MAX_TEXT) ?? null };
+  if (src.kind === 'html') return { closed: false, date: datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, MAX_TEXT) ?? null };
   const body = JSON.parse(res.text);
   const date = body?.jobPostingInfo?.startDate ?? body?.first_published ?? (body?.createdAt ? new Date(body.createdAt).toISOString() : null);
   return { closed: false, date: date ? isoDay(String(date)) : null, description: src.pick(body)?.slice(0, MAX_TEXT) ?? null };

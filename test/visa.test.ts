@@ -5,7 +5,7 @@ import { judge, loadRules, rejudge } from '../apps/worker/src/poller/filter.ts';
 import { duePages, savePage } from '../apps/worker/src/poller/pages.ts';
 import { limitedCompanies, refusal, restriction, shareLimits, visaBlockers } from '../apps/worker/src/poller/visa.ts';
 // @ts-expect-error plain browser script
-import { matches } from '../apps/dashboard/public/view.js';
+import { group, matches, SORTS, UNDATED } from '../apps/dashboard/public/view.js';
 
 const FILL = 'You will design, build and test new products with a small team of engineers. '.repeat(6);
 const open = () => { const db = openDb(':memory:'); return { db, rules: loadRules(db) }; };
@@ -83,6 +83,11 @@ describe('phone alerts wait until the posting was read', () => {
 describe('the page', () => {
   const j = (o: object) => ({ company: 'A', role: 'B', location: null, terms: [], stage: 'new', visa: 'unknown', limited: false, unread: false, found: '2027-01-01 00:00:00', posted: null, ...o });
   const shows = (o: object, visa: string) => matches(j(o), { visa });
+  it('never shows a job with an unconfirmed date as new', () => {
+    const u = j({ undated: true, posted: '2027-01-01 15:00:00', id: 2 }), old = j({ posted: '2026-11-01 00:00:00', id: 1 }), now = new Date('2027-01-01T16:00:00Z');
+    expect([group(u, now), matches(u, { posted: 7 }, now), matches(u, {}, now)]).toEqual([UNDATED, false, true]);
+    expect([u, old].sort(SORTS.new)).toEqual([old, u]);
+  });
   it('leaves out limits and unchecked jobs until you ask', () => {
     expect([shows({}, ''), shows({ limited: true }, ''), shows({ unread: true }, '')]).toEqual([true, false, false]);
     expect([shows({ unread: true }, 'unread'), shows({}, 'unread'), shows({ limited: true, unread: true }, 'unread')]).toEqual([true, false, false]);
