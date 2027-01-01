@@ -125,8 +125,10 @@ export function minGpa(text: string): { gpa: number; preferred: boolean } | null
   return best;
 }
 
+/** intern-list.com's rows lead to jobright.ai, not to the employer. */
+export const INDIRECT = /^https:\/\/jobright\.ai\//;
 export const UNREAD = 'No readable description, so visa and degree limits can’t be checked';
-export interface Posting { company: string; role: string; location: string | null; description: string | null; sponsorship: string; sponsorship_quote: string | null; hidden_reason: string | null; closed_at: string | null }
+export interface Posting { company: string; role: string; location: string | null; description: string | null; sponsorship: string; sponsorship_quote: string | null; hidden_reason: string | null; closed_at: string | null; apply_url?: string }
 
 /** Everything except the dates and what you applied to: it changes only when the posting does. */
 export function postingVerdict(j: Posting, me: Me): Verdict {
@@ -144,6 +146,7 @@ export function postingVerdict(j: Posting, me: Me): Verdict {
   if (j.closed_at) blockers.push('Closed');
   const told = VISA_REASONS.includes(j.hidden_reason ?? '') ? visa.length : /^Master's\/PhD/.test(j.hidden_reason ?? '') ? degree : j.hidden_reason === 'outside the US' && !couldBeInUS(j.location);
   if (j.hidden_reason && !told) blockers.push(`Hidden by your search settings: ${j.hidden_reason}`);
+  if (INDIRECT.test(j.apply_url ?? '')) blockers.push('Only seen on intern-list.com, whose posting dates can’t be trusted');
   // Nothing above can be trusted without the posting's own words.
   if (!readable(text)) blockers.push(UNREAD);
   return { blockers, checks };

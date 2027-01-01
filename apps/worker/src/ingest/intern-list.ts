@@ -8,8 +8,15 @@ export const INTERN_LIST_PAGES = ['swe', 'ml_ai', 'data_analysis', 'engineering_
 
 export interface InternListRow { id: string; company: string; role: string; location: string | null; url: string; posted_at: string | null; qualifications: string | null }
 
-/** The site's times are 8 hours behind the real ones (compared with the same job's own page). */
-const OFFSET_MS = 8 * 3_600_000;
+/**
+ * The site's own dates can't be trusted: some jobs it calls new were months old at the employer. A row's id starts
+ * with the time the record was made, which matched the employer's date in those cases, so that is the date used.
+ * It is still a guess, so a job known only from here is never called new, curated or worth an alert.
+ */
+function madeAt(id: string, now: Date): string | null {
+  const t = /^[0-9a-f]{24}$/i.test(id) ? Number.parseInt(id.slice(0, 8), 16) * 1000 : NaN;
+  return t > Date.UTC(2020, 0) && t <= +now ? new Date(t).toISOString() : null;
+}
 
 /** Its "H1B sponsored" column is about the company's past, not the job, so it is ignored. */
 export function parseInternList(html: string, now = new Date()): InternListRow[] {
@@ -20,7 +27,7 @@ export function parseInternList(html: string, now = new Date()): InternListRow[]
   return jobs.filter((j) => j?.id && j.title && j.company).map((j) => ({
     id: String(j.id), company: String(j.company).trim(), role: String(j.title).trim(), location: j.location || null,
     url: `https://jobright.ai/jobs/info/${encodeURIComponent(j.id)}`,
-    posted_at: Number.isFinite(j.postedDate) ? new Date(Math.min(j.postedDate + OFFSET_MS, +now)).toISOString() : null,
+    posted_at: madeAt(String(j.id), now),
     qualifications: j.qualifications || null,
   }));
 }

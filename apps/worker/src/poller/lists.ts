@@ -1,11 +1,12 @@
 /**
  * GitHub lists. They name companies we don't know yet (every board link becomes a board to poll), and they
  * cover Workday, iCIMS and company sites that have no public feed.
- * Lists: vanshb03, SimplifyJobs, and Zapply (github.com/zapplyjobs, free to use with credit).
+ * Lists: vanshb03, SimplifyJobs, Zapply (github.com/zapplyjobs, free to use with credit), and intern-list.com.
  */
 import { canonicalUrl } from '@autopilot/core';
-import { addBoards, boardOf, findJob, postingOf, saveJob, utc, type BoardRef, type Db, type Source } from '@autopilot/db';
+import { addBoards, boardOf, findDirect, findJob, fromUtc, postingOf, saveJob, saveSighting, utc, type BoardRef, type Db, type Source } from '@autopilot/db';
 import { parseVanshReadme, resolveShortLink } from '../ingest/github-readme.ts';
+import { INTERN_LIST_PAGES, parseInternList } from '../ingest/intern-list.ts';
 import { parseSimplify, type SimplifyListing } from '../ingest/simplify.ts';
 import { queueAlert } from './alerts.ts';
 import { jobUrl, listUrl, onePosting, readList } from './feeds.ts';
@@ -15,8 +16,11 @@ import { get, type Get } from './http.ts';
 export interface Row {
   company: string; role: string; location: string | null; url: string; posted_at: string | null; closed: boolean;
   terms?: string[] | null; season?: string | null; degrees?: string[] | null; no_sponsorship?: boolean; citizenship_required?: boolean; meta?: string;
+  /** The part of the requirements the list shows: enough to rule a job out, too little to clear it. */
+  excerpt?: string | null;
 }
-interface List { name: string; url: string; source: Source; read: (text: string, rules: Rules, now: Date) => Row[] }
+/** `minutes`: read it only this often. `indirect`: for finding jobs only. Its links lead to its own pages, so match jobs by name, and its dates are not the employer's. */
+interface List { name: string; url: string; source: Source; minutes?: number; indirect?: boolean; read: (text: string, rules: Rules, now: Date) => Row[] }
 
 const raw = (repo: string, path: string, branch = 'dev') => `https://raw.githubusercontent.com/${repo}/${branch}/${path}`;
 const day = (d?: string | null) => (d ? `${d} 00:00:00` : null);
@@ -47,6 +51,8 @@ const vansh = (season: string) => (text: string, _: Rules, now: Date): Row[] => 
 const simplify = (allTerms: boolean) => (text: string, rules: Rules): Row[] => parseSimplify(JSON.parse(text) as SimplifyListing[], { terms: allTerms ? [] : rules.prefs.terms }).filter((r) => r.apply_url)
   .map((r) => ({ company: r.company, role: r.role, location: r.location ?? null, url: r.apply_url!, posted_at: day(r.date_posted), closed: false, terms: r.terms, degrees: r.degrees, no_sponsorship: r.no_sponsorship, citizenship_required: r.citizenship_required }));
 const zapply = (text: string, _: Rules, now: Date) => parseZapply(text, now);
+const internList = (text: string, _: Rules, now: Date): Row[] => parseInternList(text, now)
+  .map((r) => ({ company: r.company, role: r.role, location: r.location, url: r.url, posted_at: r.posted_at && utc(r.posted_at), closed: false, meta: 'intern', excerpt: r.qualifications }));
 
 export const LISTS: List[] = [
   { name: 'vanshb03 internships', url: raw('vanshb03/Summer2027-Internships', 'README.md'), source: 'github_intern', read: vansh('Summer 2027') },
@@ -57,6 +63,7 @@ export const LISTS: List[] = [
   { name: 'vanshb03 new grad', url: raw('vanshb03/New-Grad-2027', '.github/scripts/listings.json'), source: 'github_newgrad_filtered', read: simplify(true) },
   ...['New-Grad-Hardware-Engineering-Jobs-2027', 'New-Grad-Software-Engineering-Jobs-2027', 'New-Grad-Jobs-2027', 'New-Grad-Data-Science-Jobs-2027'].map((r): List =>
     ({ name: `Zapply ${r}`, url: raw(`zapplyjobs/${r}`, 'README.md', 'main'), source: 'github_newgrad_filtered', read: zapply })),
+  ...INTERN_LIST_PAGES.map((p): List => ({ name: `intern-list.com ${p.category}`, url: p.url, source: 'intern_list', minutes: 10, indirect: true, read: internList })),
 ];
 
 /** Every Greenhouse, Lever and Ashby board linked anywhere in some text, open or long closed. */
@@ -97,7 +104,8 @@ const RECENT_DAYS = 3;
 
 /** Read one list if it changed. Returns null when it hasn't. */
 export async function readOneList(db: Db, list: List, rules: Rules, budget: { left: number }, fetcher: Get = get, now = new Date()) {
-  const feed = db.prepare('select etag, first_read_at from feeds where name = ?').get(list.name) as { etag: string | null; first_read_at: string | null } | undefined;
+  const feed = db.prepare('select etag, first_read_at, last_read_at from feeds where name = ?').get(list.name) as { etag: string | null; first_read_at: string | null; last_read_at: string | null } | undefined;
+  if (list.minutes && feed?.last_read_at && +now - +fromUtc(feed.last_read_at) < (list.minutes - 1) * 60_000) return null;
   const res = await fetcher(list.url, { etag: feed?.etag, timeout: 120_000 });
   if (res.status === 304) return null;
   if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
@@ -111,15 +119,19 @@ export async function readOneList(db: Db, list: List, rules: Rules, budget: { le
     if (!link) { skipped++; continue; }
     const url = canonicalUrl(link);
     const who = unwrap(db, url);
+    if (list.indirect && findJob(db, { ...who, apply_url: url }) === null) {
+      const direct = findDirect(db, r); // the employer's own link is better, so only note that the list has it too
+      if (direct !== null) { saveSighting(db, direct, list.source, now); continue; }
+    }
     const board = who.board && ['greenhouse', 'lever', 'ashby'].includes(who.platform) ? { platform: who.platform, slug: who.board, company: r.company } as BoardRef : null;
     if (board) addBoards(db, [board], 'job_link');
     const known = findJob(db, { ...who, apply_url: url }) !== null;
     const recent = r.posted_at !== null && +now - Date.parse(`${r.posted_at.replace(' ', 'T')}Z`) < RECENT_DAYS * 86_400_000;
-    const tell = !known && !!feed?.first_read_at && recent;
+    const tell = !known && !!feed?.first_read_at && recent && !list.indirect; // an indirect list's dates can't show a job is new
     // Read the employer's own description before alerting, so a visa or graduation rule can still stop it.
     const own = tell && board && who.external_id ? await employerPosting(board, who.external_id, fetcher) : null;
     if (own === 'gone') continue;
-    const v = judge({ ...r, description: own?.description, location: own?.location ?? r.location }, rules);
+    const v = judge({ ...r, description: own?.description ?? r.excerpt, location: own?.location ?? r.location }, rules);
     const { id } = saveJob(db, { company: r.company, role: r.role, location: r.location, terms: v.terms, apply_url: url, ...who, description: own?.description, sponsorship: v.sponsorship,
       sponsorship_quote: v.quote, hidden_reason: v.hidden, posted_at: own?.posted_at ?? r.posted_at, source: list.source }, now);
     if (!known) saved++;

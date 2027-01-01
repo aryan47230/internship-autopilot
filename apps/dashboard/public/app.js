@@ -5,7 +5,7 @@ const TABS = [['new', 'New'], ['saved', 'Saved'], ['applied', 'Applied'], ['skip
 const STATUS = { submitted: 'Applied', assessment: 'Assessment', interview: 'Interview', offer: 'Offer', rejected: 'Rejected', withdrawn: 'Withdrawn' };
 const VISA = { offers: ['good', 'Offers sponsorship'], refuses: ['bad', 'No sponsorship'], citizens_only: ['bad', 'US citizens only'], clearance: ['bad', 'Needs clearance'] };
 const SYSTEM = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', workday: 'Workday' };
-const SOURCE = { ats_direct: 'the company’s own job board', github_intern: 'a GitHub internship list', github_newgrad_filtered: 'a GitHub new-grad list', manual: 'you' };
+const SOURCE = { ats_direct: 'the company’s own job board', github_intern: 'a GitHub internship list', github_newgrad_filtered: 'a GitHub new-grad list', intern_list: 'intern-list.com', manual: 'you' };
 const FIELDS = ['q', 'place', 'posted', 'term', 'visa', 'sort'];
 const PAGE = 60;
 

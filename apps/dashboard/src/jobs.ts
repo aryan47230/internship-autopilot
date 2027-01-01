@@ -79,10 +79,10 @@ export class Curator {
   async update(): Promise<number> {
     const me = meFrom(this.db);
     if (JSON.stringify(me) !== JSON.stringify(this.me)) { this.me = me; this.seen.clear(); }
-    const rows = this.db.prepare(`select id, company || '|' || role || '|' || coalesce(location, '') || '|' || coalesce(length(description), 0) || '|' || sponsorship || '|' || coalesce(sponsorship_quote, '') || '|' || coalesce(hidden_reason, '') || '|' || coalesce(closed_at, '') as print
+    const rows = this.db.prepare(`select id, company || '|' || role || '|' || coalesce(location, '') || '|' || coalesce(length(description), 0) || '|' || sponsorship || '|' || coalesce(sponsorship_quote, '') || '|' || coalesce(hidden_reason, '') || '|' || coalesce(closed_at, '') || '|' || apply_url as print
       from jobs j where ${SHOWN}`).all(...VISA_LIMITS) as { id: number; print: string }[];
     const todo = rows.filter((r) => this.seen.get(r.id)?.print !== r.print);
-    const one = this.db.prepare('select company, role, location, description, sponsorship, sponsorship_quote, hidden_reason, closed_at from jobs where id = ?');
+    const one = this.db.prepare('select company, role, location, description, sponsorship, sponsorship_quote, hidden_reason, closed_at, apply_url from jobs where id = ?');
     for (const [i, r] of todo.entries()) {
       const j = one.get(r.id) as Posting | undefined;
       if (j) this.seen.set(r.id, { print: r.print, verdict: postingVerdict(j, this.me) });

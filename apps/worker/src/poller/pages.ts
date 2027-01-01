@@ -5,6 +5,7 @@
 import { fromUtc, utc, type Db } from '@autopilot/db';
 import { datesFromHtml, isoDay, jdSource } from '../ingest/jd-fetch.ts';
 import { queueAlert } from './alerts.ts';
+import { INDIRECT } from './curated.ts';
 import { judge, listed, type Rules } from './filter.ts';
 import { get, Lane, sleep, type Get } from './http.ts';
 
@@ -45,7 +46,8 @@ export async function readPage(url: string, fetcher: Get = get, lane?: Lane): Pr
   }
   if (SLOW_DOWN.includes(res.status)) throw new SlowDown();
   if (res.status !== 200) return null;
-  if (src.kind === 'html') return { closed: false, date: datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, MAX_TEXT) ?? null };
+  if (INDIRECT.test(url) && /"isDeleted":true/.test(res.text)) return { closed: true, date: null, description: null };
+  if (src.kind === 'html') return { closed: false, date: INDIRECT.test(url) ? null : datesFromHtml(res.text), description: src.pick(res.text)?.slice(0, MAX_TEXT) ?? null };
   const body = JSON.parse(res.text);
   const date = body?.jobPostingInfo?.startDate ?? body?.first_published ?? (body?.createdAt ? new Date(body.createdAt).toISOString() : null);
   return { closed: false, date: date ? isoDay(String(date)) : null, description: src.pick(body)?.slice(0, MAX_TEXT) ?? null };
